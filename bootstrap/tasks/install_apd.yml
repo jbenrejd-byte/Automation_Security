@@ -46,9 +46,35 @@
   ansible.builtin.command:
     cmd: ansible-playbook {{ product_demos_path }}/install-apd.yml -e @{{ _apd_vars_file.path }}
     chdir: "{{ product_demos_path }}"
+  environment:
+    AAP_HOSTNAME: "{{ aap_hostname }}"
+    AAP_USERNAME: "{{ _controller_username | default('') }}"
+    AAP_PASSWORD: "{{ _controller_password | default('') }}"
+    AAP_TOKEN: "{{ _controller_oauth_token | default('') }}"
+    AAP_VALIDATE_CERTS: "{{ aap_validate_certs | default(false) }}"
+    CONTROLLER_HOST: "{{ aap_hostname }}"
+    CONTROLLER_USERNAME: "{{ _controller_username | default('') }}"
+    CONTROLLER_PASSWORD: "{{ _controller_password | default('') }}"
+    CONTROLLER_OAUTH_TOKEN: "{{ _controller_oauth_token | default('') }}"
+    ANSIBLE_COLLECTIONS_PATHS: >-
+      /usr/share/ansible/collections:{{ product_demos_path }}/collections:{{ lookup('env', 'HOME') }}/.ansible/collections
   register: _apd_install
-  changed_when: true
-  no_log: true
+  changed_when: _apd_install.rc == 0
+  failed_when: false
+
+- name: Show install-apd failure (tail)
+  when:
+    - (_apd_org_lookup.json.results | default([]) | length) == 0
+    - _apd_install.rc | default(1) != 0
+  ansible.builtin.debug:
+    msg: "{{ (_apd_install.stdout_lines | default([]))[-100:] + (_apd_install.stderr_lines | default([]))[-40:] }}"
+
+- name: Fail when install-apd.yml failed
+  when:
+    - (_apd_org_lookup.json.results | default([]) | length) == 0
+    - _apd_install.rc | default(1) != 0
+  ansible.builtin.fail:
+    msg: install-apd.yml failed with rc={{ _apd_install.rc }}. See previous task output.
 
 - name: Remove install-apd extra vars file
   when: _apd_vars_file.path is defined
