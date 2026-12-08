@@ -1,0 +1,17 @@
+{
+  "name": "Automation Security",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/common-utils:2": {}
+  },
+  "postCreateCommand": "pip install --upgrade pip ansible ansible-lint",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "redhat.ansible",
+        "ms-python.python"
+      ]
+    }
+  },
+  "remoteUser": "vscode"
+}

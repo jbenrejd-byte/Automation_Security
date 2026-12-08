@@ -1,0 +1,128 @@
+---
+# Configuration-as-code for Multipath CVE job templates on AAP.
+# Applied by infra.aap_configuration.dispatch during seed_multipath_cve.
+
+controller_configuration_async_retries: 60
+controller_configuration_async_delay: 2
+controller_configuration_loop_delay: 0
+controller_configuration_secure_logging: false
+
+controller_projects:
+  - name: "{{ multipath_cve_project_name }}"
+    description: Multipath CVE Routing Mitigation and Patching playbooks
+    organization: "{{ security_demo_organization }}"
+    scm_type: "{{ 'git' if (multipath_cve_project_scm_url | default('') | length) > 0 else '' }}"
+    scm_url: "{{ multipath_cve_project_scm_url | default(omit, true) }}"
+    scm_branch: "{{ multipath_cve_scm_branch | default('main') }}"
+    scm_update_on_launch: "{{ (multipath_cve_project_scm_url | default('') | length) > 0 }}"
+    wait: true
+    update_project: "{{ (multipath_cve_project_scm_url | default('') | length) > 0 }}"
+
+controller_templates:
+  - name: CVE JSON Triage - Patch Availability and Route Decision
+    description: Correlate CVE payload and decide patch vs mitigate route
+    organization: "{{ security_demo_organization }}"
+    project: "{{ multipath_cve_project_name }}"
+    playbook: demos/multipath-cve/playbooks/cve_json_triage.yml
+    inventory: "{{ security_demo_inventory }}"
+    ask_variables_on_launch: true
+    use_fact_cache: true
+
+  - name: Container Test - Validate Patch Before Production
+    description: Pre-production container/image validation for the proposed patch
+    organization: "{{ security_demo_organization }}"
+    project: "{{ multipath_cve_project_name }}"
+    playbook: demos/multipath-cve/playbooks/container_test_validate.yml
+    inventory: "{{ security_demo_inventory }}"
+    ask_variables_on_launch: true
+    use_fact_cache: true
+
+  - name: CVE Mitigate - Apply Compensating Controls
+    description: Apply compensating controls when no vendor patch is available
+    organization: "{{ security_demo_organization }}"
+    project: "{{ multipath_cve_project_name }}"
+    playbook: demos/multipath-cve/playbooks/cve_mitigate_controls.yml
+    inventory: "{{ security_demo_inventory }}"
+    credentials:
+      - "{{ multipath_cve_machine_credential | default('APD Machine Credential') }}"
+    ask_variables_on_launch: true
+    ask_limit_on_launch: true
+    use_fact_cache: true
+
+  - name: CVE Verify - Verify Mitigation Controls in Place
+    description: Verify compensating controls remain in place
+    organization: "{{ security_demo_organization }}"
+    project: "{{ multipath_cve_project_name }}"
+    playbook: demos/multipath-cve/playbooks/cve_verify_mitigation.yml
+    inventory: "{{ security_demo_inventory }}"
+    credentials:
+      - "{{ multipath_cve_machine_credential | default('APD Machine Credential') }}"
+    ask_variables_on_launch: true
+    ask_limit_on_launch: true
+    use_fact_cache: true
+
+  - name: Create AI Triage Report
+    description: Produce an AI-assisted triage report for GitOps / auditors
+    organization: "{{ security_demo_organization }}"
+    project: "{{ multipath_cve_project_name }}"
+    playbook: demos/multipath-cve/playbooks/create_ai_triage_report.yml
+    inventory: "{{ security_demo_inventory }}"
+    ask_variables_on_launch: true
+    use_fact_cache: true
+
+  - name: Add GitOps - Create PR
+    description: Open a GitOps PR for the remediation change
+    organization: "{{ security_demo_organization }}"
+    project: "{{ multipath_cve_project_name }}"
+    playbook: demos/multipath-cve/playbooks/gitops_create_pr.yml
+    inventory: "{{ security_demo_inventory }}"
+    ask_variables_on_launch: true
+    use_fact_cache: true
+
+  - name: Deploy - Wait for PR Merge and GitOps Deploy
+    description: Wait for PR merge and GitOps deploy signal
+    organization: "{{ security_demo_organization }}"
+    project: "{{ multipath_cve_project_name }}"
+    playbook: demos/multipath-cve/playbooks/gitops_wait_deploy.yml
+    inventory: "{{ security_demo_inventory }}"
+    ask_variables_on_launch: true
+    use_fact_cache: true
+
+  - name: SCM Sync and Launch Job Template
+    description: Sync SCM project and launch the remediation job template
+    organization: "{{ security_demo_organization }}"
+    project: "{{ multipath_cve_project_name }}"
+    playbook: demos/multipath-cve/playbooks/scm_sync_launch.yml
+    inventory: "{{ security_demo_inventory }}"
+    ask_variables_on_launch: true
+    use_fact_cache: true
+
+  - name: Add ITSM - Notify Create Ticket
+    description: Enrich ITSM with CVE context and create/update ticket
+    organization: "{{ security_demo_organization }}"
+    project: "{{ multipath_cve_project_name }}"
+    playbook: demos/multipath-cve/playbooks/itsm_notify.yml
+    inventory: "{{ security_demo_inventory }}"
+    ask_variables_on_launch: true
+    use_fact_cache: true
+
+  - name: Patch and Verify in Production
+    description: Apply production patch and run post-checks
+    organization: "{{ security_demo_organization }}"
+    project: "{{ multipath_cve_project_name }}"
+    playbook: demos/multipath-cve/playbooks/patch_verify_production.yml
+    inventory: "{{ security_demo_inventory }}"
+    credentials:
+      - "{{ multipath_cve_machine_credential | default('APD Machine Credential') }}"
+    ask_variables_on_launch: true
+    ask_limit_on_launch: true
+    use_fact_cache: true
+
+  - name: Close Loop - Update SOAR Notify Audit Trail
+    description: Close the loop with SOAR/ITSM update and audit evidence pack
+    organization: "{{ security_demo_organization }}"
+    project: "{{ multipath_cve_project_name }}"
+    playbook: demos/multipath-cve/playbooks/close_loop_audit.yml
+    inventory: "{{ security_demo_inventory }}"
+    ask_variables_on_launch: true
+    use_fact_cache: true

@@ -1,0 +1,38 @@
+---
+- name: CVE JSON Triage - Patch Availability and Route Decision
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
+    target_host: "{{ target_host | default('aws-rhel9') }}"
+    severity: "{{ severity | default('high') }}"
+    # Demo override from AO trigger — string "true"/"false"
+    patch_available: "{{ patch_available | default('true') }}"
+
+  tasks:
+    - name: Normalize patch availability
+      ansible.builtin.set_fact:
+        _patch_available: "{{ patch_available | bool }}"
+        route: "{{ 'patch' if (patch_available | bool) else 'mitigate' }}"
+
+    - name: Show triage decision
+      ansible.builtin.debug:
+        msg:
+          - "CVE: {{ cve_id }}"
+          - "Host: {{ target_host }}"
+          - "Severity: {{ severity }}"
+          - "Patch available: {{ _patch_available }}"
+          - "Route: {{ route }}"
+
+    - name: Publish route artifact for AO switch
+      ansible.builtin.set_stats:
+        data:
+          route: "{{ route }}"
+          cve_id: "{{ cve_id }}"
+          target_host: "{{ target_host }}"
+          patch_available: "{{ 'true' if _patch_available else 'false' }}"
+          severity: "{{ severity }}"
+          triage_summary: >-
+            {{ cve_id }} on {{ target_host }} routed to {{ route }}
+            (severity={{ severity }}, patch_available={{ _patch_available }})

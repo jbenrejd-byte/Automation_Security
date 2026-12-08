@@ -1,0 +1,26 @@
+---
+- name: Deploy - Wait for PR Merge and GitOps Deploy
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
+    pr_url: "{{ pr_url | default('') }}"
+    simulate_wait_seconds: "{{ simulate_wait_seconds | default(2) }}"
+
+  tasks:
+    - name: Simulate waiting for PR merge + GitOps sync
+      ansible.builtin.wait_for:
+        timeout: "{{ simulate_wait_seconds | int }}"
+      failed_when: false
+
+    - name: Record deploy signal
+      ansible.builtin.debug:
+        msg: "Demo assume-merge complete for {{ pr_url }} ({{ cve_id }})"
+
+    - name: Publish deploy artifact
+      ansible.builtin.set_stats:
+        data:
+          gitops_deployed: "true"
+          pr_url: "{{ pr_url }}"
+          cve_id: "{{ cve_id }}"

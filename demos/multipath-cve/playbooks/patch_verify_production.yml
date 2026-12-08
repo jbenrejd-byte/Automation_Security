@@ -1,0 +1,43 @@
+---
+- name: Patch and Verify in Production
+  hosts: "{{ target_host | default('all') }}"
+  gather_facts: true
+  become: true
+  vars:
+    cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
+    patch_marker: "/etc/security-demo/patches/{{ cve_id }}.applied"
+
+  tasks:
+    - name: Ensure patch evidence directory exists
+      ansible.builtin.file:
+        path: "{{ patch_marker | dirname }}"
+        state: directory
+        mode: "0755"
+
+    - name: Record demo production patch application
+      ansible.builtin.copy:
+        dest: "{{ patch_marker }}"
+        mode: "0644"
+        content: |
+          cve={{ cve_id }}
+          host={{ inventory_hostname }}
+          applied_at={{ ansible_date_time.iso8601 | default(lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ')) }}
+          note=Demo marker. Replace with dnf/yum update, reboot gates, and health checks.
+
+    - name: Post-check — marker must exist
+      ansible.builtin.stat:
+        path: "{{ patch_marker }}"
+      register: _patch_stat
+
+    - name: Assert patch evidence present
+      ansible.builtin.assert:
+        that:
+          - _patch_stat.stat.exists
+        fail_msg: "Production patch evidence missing for {{ cve_id }} on {{ inventory_hostname }}"
+
+    - name: Publish production patch artifact
+      ansible.builtin.set_stats:
+        data:
+          production_patched: "true"
+          cve_id: "{{ cve_id }}"
+          patched_hosts: "{{ ansible_play_hosts | join(',') }}"

@@ -1,0 +1,104 @@
+---
+# Security Learning Day bootstrap
+# Provisions AWS cloud stack (5 VMs), installs Automation Orchestrator (AO)
+# on OpenShift, and seeds the Multipath CVE Routing Mitigation and Patching
+# workflow — built on ansible/product-demos patterns.
+#
+# Usage (local):
+#   cp bootstrap/vars/demo_env.yml.example bootstrap/vars/demo_env.yml
+#   ansible-playbook bootstrap/setup_security_demo.yml
+#
+# Usage (from AAP job template):
+#   demo_env.yml is NOT required. Attach credentials + extra vars / survey:
+#     - Red Hat Ansible Automation Platform (CONTROLLER_* / AAP_*)
+#     - OpenShift or Kubernetes API Bearer Token (K8S_AUTH_*)
+#     - AWS credential on Controller for Deploy Cloud Stack
+#     - optional survey: create_vm_aws_region, create_vm_aws_owner_tag, ...
+#
+# Tags: preflight, apd, cloud, ao, cve, all
+
+- name: Configure Security Demo (Infra Bootstrap + Multipath CVE Workflow)
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars_files:
+    - vars/defaults.yml
+  vars:
+    security_demo_stages: "{{ security_demo_stages | default({}) }}"
+    _stage_ensure: "{{ security_demo_stages.ensure_product_demos | default(true) | bool }}"
+    _stage_apd: "{{ security_demo_stages.install_apd | default(true) | bool }}"
+    _stage_cloud_cac: "{{ security_demo_stages.setup_cloud_cac | default(true) | bool }}"
+    _stage_cloud_stack: "{{ security_demo_stages.provision_cloud_stack | default(true) | bool }}"
+    _stage_ao: "{{ security_demo_stages.install_ao | default(true) | bool }}"
+    _stage_cve: "{{ security_demo_stages.seed_multipath_cve | default(true) | bool }}"
+
+  environment:
+    AAP_HOSTNAME: "{{ aap_hostname | default(lookup('env', 'AAP_HOSTNAME') | default(lookup('env', 'CONTROLLER_HOST'), true), true) }}"
+    AAP_USERNAME: "{{ aap_username | default(lookup('env', 'AAP_USERNAME') | default(lookup('env', 'CONTROLLER_USERNAME'), true), true) }}"
+    AAP_PASSWORD: "{{ aap_password | default(lookup('env', 'AAP_PASSWORD') | default(lookup('env', 'CONTROLLER_PASSWORD'), true), true) }}"
+    AAP_TOKEN: "{{ aap_token | default(lookup('env', 'AAP_TOKEN') | default(lookup('env', 'CONTROLLER_OAUTH_TOKEN'), true), true) }}"
+    AAP_VALIDATE_CERTS: "{{ aap_validate_certs | default(false) }}"
+    CONTROLLER_HOST: "{{ aap_hostname | default(lookup('env', 'CONTROLLER_HOST') | default(lookup('env', 'AAP_HOSTNAME'), true), true) }}"
+    CONTROLLER_USERNAME: "{{ aap_username | default(lookup('env', 'CONTROLLER_USERNAME') | default(lookup('env', 'AAP_USERNAME'), true), true) }}"
+    CONTROLLER_PASSWORD: "{{ aap_password | default(lookup('env', 'CONTROLLER_PASSWORD') | default(lookup('env', 'AAP_PASSWORD'), true), true) }}"
+    CONTROLLER_OAUTH_TOKEN: "{{ aap_token | default(lookup('env', 'CONTROLLER_OAUTH_TOKEN') | default(lookup('env', 'AAP_TOKEN'), true), true) }}"
+    K8S_AUTH_HOST: "{{ K8S_AUTH_HOST | default(lookup('env', 'K8S_AUTH_HOST'), true) }}"
+    K8S_AUTH_API_KEY: "{{ K8S_AUTH_API_KEY | default(lookup('env', 'K8S_AUTH_API_KEY'), true) }}"
+    K8S_AUTH_VERIFY_SSL: "{{ K8S_AUTH_VERIFY_SSL | default(lookup('env', 'K8S_AUTH_VERIFY_SSL') | default(false, true), true) }}"
+    K8S_AUTH_SSL_CA_CERT: "{{ K8S_AUTH_SSL_CA_CERT | default(lookup('env', 'K8S_AUTH_SSL_CA_CERT'), true) }}"
+
+  tasks:
+    - name: Check for optional local demo_env.yml
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/vars/demo_env.yml"
+      register: _demo_env_file
+      tags: [always, preflight]
+
+    - name: Load local demo_env.yml when present
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/vars/demo_env.yml"
+      when: _demo_env_file.stat.exists | default(false)
+      tags: [always, preflight]
+
+    - name: Preflight credentials and tools
+      ansible.builtin.include_tasks: tasks/preflight.yml
+      tags: [always, preflight]
+
+    - name: Ensure ansible/product-demos is available
+      ansible.builtin.include_tasks: tasks/ensure_product_demos.yml
+      when: _stage_ensure
+      tags: [apd, cloud, ao, cve]
+
+    - name: Install Ansible Product Demos into AAP
+      ansible.builtin.include_tasks: tasks/install_apd.yml
+      when: _stage_apd
+      tags: [apd]
+
+    - name: Apply Cloud domain CaC (templates + Deploy Cloud Stack workflow)
+      ansible.builtin.include_tasks: tasks/setup_cloud_cac.yml
+      when: _stage_cloud_cac
+      tags: [cloud]
+
+    - name: Provision 5 AWS VMs via Deploy Cloud Stack
+      ansible.builtin.include_tasks: tasks/provision_cloud_stack.yml
+      when: _stage_cloud_stack
+      tags: [cloud]
+
+    - name: Install Automation Orchestrator on OpenShift
+      ansible.builtin.include_tasks: tasks/install_ao.yml
+      when: _stage_ao
+      tags: [ao]
+
+    - name: Seed Multipath CVE AAP templates and AO workflow
+      ansible.builtin.include_tasks: tasks/seed_multipath_cve.yml
+      when: _stage_cve
+      tags: [cve]
+
+    - name: Bootstrap complete
+      ansible.builtin.debug:
+        msg:
+          - "Security demo bootstrap finished."
+          - "Cloud stack hosts: aws-rhel9, aws-rhel10, aws-dc, aws_win1, reports"
+          - "AO workflow: Multipath CVE Routing Mitigation and Patching"
+          - "Open AO UI, run the workflow with patch_available=true|false to exercise both paths."
+      tags: [always]

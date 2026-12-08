@@ -1,0 +1,23 @@
+---
+- name: SCM Sync and Launch Job Template
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
+    target_host: "{{ target_host | default('aws-rhel9') }}"
+
+  tasks:
+    - name: Simulate SCM project sync + remediation template launch
+      ansible.builtin.debug:
+        msg: >-
+          Demo: SCM sync complete. Would launch remediation job for
+          {{ cve_id }} limited to {{ target_host }}.
+
+    - name: Publish SCM sync artifact
+      ansible.builtin.set_stats:
+        data:
+          scm_synced: "true"
+          remediation_launched: "true"
+          cve_id: "{{ cve_id }}"
+          target_host: "{{ target_host }}"

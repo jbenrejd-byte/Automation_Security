@@ -1,0 +1,57 @@
+---
+# Installs Automation Orchestrator on the attached OpenShift cluster using
+# product-demos infrastructure/ao/install.yml (aapctl install ao + seed).
+# Requires aapctl + kubectl in PATH (use APD EE via ansible-navigator if needed).
+
+- name: Require aapctl for AO install
+  ansible.builtin.command:
+    cmd: aapctl version
+  register: _aapctl_ok
+  changed_when: false
+
+- name: Install Automation Orchestrator via product-demos playbook
+  ansible.builtin.command:
+    cmd: >-
+      ansible-playbook
+      {{ product_demos_path }}/infrastructure/ao/install.yml
+      -e ao_operator_channel={{ ao_operator_channel | default('stable') }}
+      -e aap_hostname={{ aap_hostname }}
+      -e CONTROLLER_HOST={{ aap_hostname }}
+      -e CONTROLLER_USERNAME={{ _controller_username | quote }}
+      -e CONTROLLER_PASSWORD={{ _controller_password | quote }}
+      {{ '-e CONTROLLER_OAUTH_TOKEN=' ~ (_controller_oauth_token | quote) if _controller_oauth_token | length > 0 else '' }}
+  args:
+    chdir: "{{ product_demos_path }}"
+  environment:
+    K8S_AUTH_HOST: "{{ K8S_AUTH_HOST }}"
+    K8S_AUTH_API_KEY: "{{ K8S_AUTH_API_KEY }}"
+    K8S_AUTH_VERIFY_SSL: "{{ K8S_AUTH_VERIFY_SSL | default(false) }}"
+    K8S_AUTH_SSL_CA_CERT: "{{ K8S_AUTH_SSL_CA_CERT | default('') }}"
+    CONTROLLER_HOST: "{{ aap_hostname }}"
+    CONTROLLER_USERNAME: "{{ _controller_username }}"
+    CONTROLLER_PASSWORD: "{{ _controller_password }}"
+    CONTROLLER_OAUTH_TOKEN: "{{ _controller_oauth_token }}"
+    AAP_HOSTNAME: "{{ aap_hostname }}"
+    AAP_USERNAME: "{{ _controller_username }}"
+    AAP_PASSWORD: "{{ _controller_password }}"
+    AAP_TOKEN: "{{ _controller_oauth_token }}"
+  register: _ao_install
+  changed_when: "'Automation Orchestrator deployment complete' in (_ao_install.stdout | default('')) or 'changed=1' in (_ao_install.stdout | default(''))"
+  no_log: true
+
+- name: Resolve AO route after install
+  kubernetes.core.k8s_info:
+    api_version: route.openshift.io/v1
+    kind: Route
+    name: automation-orchestrator
+    namespace: "{{ ao_namespace | default('automation-orchestrator') }}"
+  register: _ao_route
+  retries: 20
+  delay: 6
+  until: (_ao_route.resources | default([]) | length) > 0
+  failed_when: false
+
+- name: Show AO URL when route is present
+  when: (_ao_route.resources | default([]) | length) > 0
+  ansible.builtin.debug:
+    msg: "Automation Orchestrator UI: https://{{ _ao_route.resources[0].spec.host }}"

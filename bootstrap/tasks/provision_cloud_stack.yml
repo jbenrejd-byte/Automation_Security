@@ -1,0 +1,80 @@
+---
+# Launches the product-demos "Deploy Cloud Stack in AWS" workflow on AAP.
+# Creates 5 VMs: aws-rhel9, aws-rhel10, aws-dc, aws_win1, reports.
+
+- name: Look up Deploy Cloud Stack workflow
+  ansible.builtin.uri:
+    url: "{{ aap_hostname }}/api/controller/v2/workflow_job_templates/?name={{ 'Deploy Cloud Stack in AWS' | urlencode }}"
+    method: GET
+    validate_certs: "{{ aap_validate_certs | default(false) }}"
+    url_username: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
+    url_password: "{{ _controller_password if _controller_oauth_token | length == 0 else omit }}"
+    force_basic_auth: "{{ _controller_oauth_token | length == 0 }}"
+    headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {} }}"
+    return_content: true
+  register: _cloud_wf_lookup
+
+- name: Require Deploy Cloud Stack workflow
+  ansible.builtin.assert:
+    that:
+      - (_cloud_wf_lookup.json.results | default([]) | length) > 0
+    fail_msg: >-
+      Workflow 'Deploy Cloud Stack in AWS' not found. Ensure the cloud CaC
+      stage succeeded (security_demo_stages.setup_cloud_cac=true).
+
+- name: Launch Deploy Cloud Stack in AWS
+  ansible.builtin.uri:
+    url: "{{ aap_hostname }}/api/controller/v2/workflow_job_templates/{{ _cloud_wf_lookup.json.results[0].id }}/launch/"
+    method: POST
+    validate_certs: "{{ aap_validate_certs | default(false) }}"
+    url_username: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
+    url_password: "{{ _controller_password if _controller_oauth_token | length == 0 else omit }}"
+    force_basic_auth: "{{ _controller_oauth_token | length == 0 }}"
+    headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {'Content-Type': 'application/json'} }}"
+    body_format: json
+    body:
+      extra_vars:
+        create_vm_aws_region: "{{ create_vm_aws_region }}"
+        create_vm_aws_owner_tag: "{{ create_vm_aws_owner_tag }}"
+        vm_environment: "{{ vm_environment }}"
+        email: "{{ cloud_stack_email }}"
+        aws_key_name: "{{ aws_key_name }}"
+        create_vm_aws_keypair_name: "{{ create_vm_aws_keypair_name }}"
+        create_vm_aws_securitygroup_name: "{{ create_vm_aws_securitygroup_name }}"
+        create_vm_aws_vpc_subnet_name: "{{ create_vm_aws_vpc_subnet_name }}"
+        create_vm_vm_deployment: "{{ create_vm_vm_deployment }}"
+    status_code: [200, 201]
+  register: _cloud_wf_launch
+  no_log: true
+
+- name: Record launched workflow job id
+  ansible.builtin.set_fact:
+    cloud_stack_workflow_job_id: "{{ _cloud_wf_launch.json.id }}"
+    cloud_stack_workflow_job_url: "{{ aap_hostname }}/#/jobs/workflow/{{ _cloud_wf_launch.json.id }}"
+
+- name: Show cloud stack workflow job
+  ansible.builtin.debug:
+    msg: "Launched Deploy Cloud Stack workflow job {{ cloud_stack_workflow_job_id }} — {{ cloud_stack_workflow_job_url }}"
+
+- name: Wait for cloud stack workflow to finish
+  ansible.builtin.uri:
+    url: "{{ aap_hostname }}/api/controller/v2/workflow_jobs/{{ cloud_stack_workflow_job_id }}/"
+    method: GET
+    validate_certs: "{{ aap_validate_certs | default(false) }}"
+    url_username: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
+    url_password: "{{ _controller_password if _controller_oauth_token | length == 0 else omit }}"
+    force_basic_auth: "{{ _controller_oauth_token | length == 0 }}"
+    headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {} }}"
+    return_content: true
+  register: _cloud_wf_status
+  until: _cloud_wf_status.json.status | default('pending') in ['successful', 'failed', 'error', 'canceled']
+  retries: "{{ ((cloud_stack_wait_timeout | default(3600) | int) / 15) | int }}"
+  delay: 15
+
+- name: Fail if cloud stack workflow did not succeed
+  ansible.builtin.assert:
+    that:
+      - _cloud_wf_status.json.status == 'successful'
+    fail_msg: >-
+      Deploy Cloud Stack finished with status={{ _cloud_wf_status.json.status }}.
+      Inspect {{ cloud_stack_workflow_job_url }}

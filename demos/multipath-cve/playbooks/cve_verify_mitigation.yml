@@ -1,0 +1,30 @@
+---
+- name: CVE Verify - Verify Mitigation Controls in Place
+  hosts: "{{ target_host | default('all') }}"
+  gather_facts: false
+  become: true
+  vars:
+    cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
+    mitigation_marker: "/etc/security-demo/mitigations/{{ cve_id }}.applied"
+
+  tasks:
+    - name: Check compensating control marker
+      ansible.builtin.stat:
+        path: "{{ mitigation_marker }}"
+      register: _mitigation_stat
+
+    - name: Fail when mitigation is missing
+      when: not _mitigation_stat.stat.exists
+      ansible.builtin.fail:
+        msg: "Mitigation marker missing on {{ inventory_hostname }} for {{ cve_id }}"
+
+    - name: Confirm mitigation present
+      ansible.builtin.debug:
+        msg: "Verified compensating control for {{ cve_id }} on {{ inventory_hostname }}"
+
+    - name: Publish verification artifact
+      ansible.builtin.set_stats:
+        data:
+          mitigation_verified: "true"
+          cve_id: "{{ cve_id }}"
+          verified_hosts: "{{ ansible_play_hosts | join(',') }}"

@@ -1,0 +1,48 @@
+---
+# Applies cloud/setup.yml from product-demos so AAP gets Create VM templates
+# and the "Deploy Cloud Stack in AWS" workflow (5 VMs).
+
+- name: Write setup_demo extra vars
+  ansible.builtin.tempfile:
+    state: file
+    suffix: .apd-setup-vars.yml
+  register: _setup_vars_file
+
+- name: Populate setup_demo extra vars
+  ansible.builtin.copy:
+    dest: "{{ _setup_vars_file.path }}"
+    mode: "0600"
+    content: |
+      aap_hostname: {{ aap_hostname | to_json }}
+      aap_username: {{ _controller_username | to_json }}
+      aap_password: {{ _controller_password | to_json }}
+      aap_token: {{ _controller_oauth_token | to_json }}
+      aap_validate_certs: {{ aap_validate_certs | default(false) | bool }}
+  no_log: true
+
+- name: Apply product-demos cloud domain via setup_demo.yml
+  ansible.builtin.command:
+    cmd: ansible-playbook {{ product_demos_path }}/setup_demo.yml -e demo=cloud -e @{{ _setup_vars_file.path }}
+    chdir: "{{ product_demos_path }}"
+  register: _cloud_setup
+  changed_when: true
+  no_log: true
+
+- name: Apply product-demos infrastructure domain (includes AO Install JT)
+  ansible.builtin.command:
+    cmd: ansible-playbook {{ product_demos_path }}/setup_demo.yml -e demo=infrastructure -e @{{ _setup_vars_file.path }}
+    chdir: "{{ product_demos_path }}"
+  register: _infra_setup
+  changed_when: true
+  no_log: true
+
+- name: Remove setup_demo extra vars file
+  ansible.builtin.file:
+    path: "{{ _setup_vars_file.path }}"
+    state: absent
+
+- name: Cloud and infrastructure CaC applied
+  ansible.builtin.debug:
+    msg: >-
+      AAP now has Deploy Cloud Stack in AWS and Infrastructure | Automation
+      Orchestrator | Install job templates from product-demos.

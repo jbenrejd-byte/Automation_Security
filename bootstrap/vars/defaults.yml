@@ -1,0 +1,45 @@
+---
+# Non-secret defaults (safe to commit). Overridden by:
+#   1) bootstrap/vars/demo_env.yml (local runs)
+#   2) AAP job template extra vars / survey
+#   3) Credential env injectors (CONTROLLER_*, K8S_AUTH_*, AAP_*)
+
+security_demo_stages:
+  ensure_product_demos: true
+  install_apd: true
+  setup_cloud_cac: true
+  provision_cloud_stack: true
+  install_ao: true
+  seed_multipath_cve: true
+
+aap_validate_certs: false
+
+ao_operator_channel: stable
+ao_namespace: automation-orchestrator
+
+create_vm_aws_region: us-east-2
+create_vm_aws_owner_tag: security-demo
+vm_environment: Prod
+aws_key_name: aws-test-key
+create_vm_aws_keypair_name: aws-test-key
+create_vm_aws_securitygroup_name: aws-test-sg
+create_vm_aws_vpc_subnet_name: aws-test-subnet
+create_vm_vm_deployment: cloud_stack
+cloud_stack_email: you@example.com
+cloud_stack_wait_timeout: 3600
+
+product_demos_repo: https://github.com/ansible/product-demos.git
+product_demos_ref: main
+product_demos_path: "{{ playbook_dir }}/../vendor/product-demos"
+
+apd_organization: Ansible Product Demos (APD)
+apd_inventory: Ansible Product Demos Inventory
+apd_project: Ansible Project Demos
+
+multipath_cve_project_name: Security Demo - Multipath CVE
+multipath_cve_project_scm_url: https://github.com/jbenrejd-byte/Automation_Security.git
+multipath_cve_scm_branch: main
+multipath_cve_machine_credential: APD Machine Credential
+
+security_demo_organization: "{{ apd_organization }}"
+security_demo_inventory: "{{ apd_inventory }}"

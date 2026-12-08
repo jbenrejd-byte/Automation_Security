@@ -1,0 +1,57 @@
+---
+# Installs Ansible Product Demos configuration into the existing AAP.
+# Uses the upstream install-apd.yml from the cloned product-demos repo.
+
+- name: Check whether APD organization already exists
+  ansible.builtin.uri:
+    url: "{{ aap_hostname }}/api/controller/v2/organizations/?name={{ apd_organization | urlencode }}"
+    method: GET
+    validate_certs: "{{ aap_validate_certs | default(false) }}"
+    url_username: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
+    url_password: "{{ _controller_password if _controller_oauth_token | length == 0 else omit }}"
+    force_basic_auth: "{{ _controller_oauth_token | length == 0 }}"
+    headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {} }}"
+    return_content: true
+  register: _apd_org_lookup
+  failed_when: false
+
+- name: Skip APD install when organization already present
+  when: (_apd_org_lookup.json.results | default([]) | length) > 0
+  ansible.builtin.debug:
+    msg: >-
+      Organization '{{ apd_organization }}' already exists — skipping install-apd.yml.
+
+- name: Write install-apd extra vars
+  when: (_apd_org_lookup.json.results | default([]) | length) == 0
+  ansible.builtin.tempfile:
+    state: file
+    suffix: .apd-vars.yml
+  register: _apd_vars_file
+
+- name: Populate install-apd extra vars
+  when: (_apd_org_lookup.json.results | default([]) | length) == 0
+  ansible.builtin.copy:
+    dest: "{{ _apd_vars_file.path }}"
+    mode: "0600"
+    content: |
+      aap_hostname: {{ aap_hostname | to_json }}
+      aap_username: {{ _controller_username | to_json }}
+      aap_password: {{ _controller_password | to_json }}
+      aap_token: {{ _controller_oauth_token | to_json }}
+      aap_validate_certs: {{ aap_validate_certs | default(false) | bool }}
+  no_log: true
+
+- name: Run product-demos install-apd.yml
+  when: (_apd_org_lookup.json.results | default([]) | length) == 0
+  ansible.builtin.command:
+    cmd: ansible-playbook {{ product_demos_path }}/install-apd.yml -e @{{ _apd_vars_file.path }}
+    chdir: "{{ product_demos_path }}"
+  register: _apd_install
+  changed_when: true
+  no_log: true
+
+- name: Remove install-apd extra vars file
+  when: _apd_vars_file.path is defined
+  ansible.builtin.file:
+    path: "{{ _apd_vars_file.path }}"
+    state: absent

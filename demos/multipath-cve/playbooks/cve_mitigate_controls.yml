@@ -1,0 +1,34 @@
+---
+- name: CVE Mitigate - Apply Compensating Controls
+  hosts: "{{ target_host | default('all') }}"
+  gather_facts: true
+  become: true
+  vars:
+    cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
+    mitigation_marker: "/etc/security-demo/mitigations/{{ cve_id }}.applied"
+
+  tasks:
+    - name: Ensure mitigation marker directory exists
+      ansible.builtin.file:
+        path: "{{ mitigation_marker | dirname }}"
+        state: directory
+        mode: "0755"
+
+    - name: Apply demo compensating control marker
+      ansible.builtin.copy:
+        dest: "{{ mitigation_marker }}"
+        mode: "0644"
+        content: |
+          cve={{ cve_id }}
+          host={{ inventory_hostname }}
+          applied_at={{ ansible_date_time.iso8601 | default(lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ')) }}
+          control=demo-compensating-control
+          note=Replace with firewall/SELinux/feature-disable controls for the real CVE.
+
+    - name: Publish mitigation artifact
+      ansible.builtin.set_stats:
+        data:
+          mitigation_applied: "true"
+          cve_id: "{{ cve_id }}"
+          mitigation_marker: "{{ mitigation_marker }}"
+          mitigated_hosts: "{{ ansible_play_hosts | join(',') }}"

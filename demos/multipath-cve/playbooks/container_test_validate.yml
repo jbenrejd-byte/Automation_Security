@@ -1,0 +1,33 @@
+---
+- name: Container Test - Validate Patch Before Production
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
+    target_host: "{{ target_host | default('aws-rhel9') }}"
+    # Set to false to exercise the failed branch in demos
+    force_container_test_pass: "{{ force_container_test_pass | default(true) }}"
+
+  tasks:
+    - name: Simulate pre-production container / image validation
+      ansible.builtin.debug:
+        msg: >-
+          Validating patched image for {{ cve_id }} before promoting to
+          {{ target_host }}. (Demo simulation — replace with real build/test.)
+
+    - name: Record container test result
+      ansible.builtin.set_fact:
+        container_test_passed: "{{ force_container_test_pass | bool }}"
+
+    - name: Fail loudly when container validation fails
+      when: not container_test_passed
+      ansible.builtin.fail:
+        msg: "Container test failed for {{ cve_id }} — blocking production patch."
+
+    - name: Publish container test artifact
+      ansible.builtin.set_stats:
+        data:
+          container_test_passed: "{{ 'true' if container_test_passed else 'false' }}"
+          cve_id: "{{ cve_id }}"
+          validated_image: "demo-registry.local/app:{{ cve_id | lower | regex_replace('[^a-z0-9]+', '-') }}"
