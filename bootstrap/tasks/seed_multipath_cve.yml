@@ -134,6 +134,57 @@
         )
       }}
 
+- name: List AO integrations to find AAP integration
+  ansible.builtin.uri:
+    url: "{{ ao_api_url }}/integrations?limit=100"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ ao_api_token }}"
+    validate_certs: false
+    return_content: true
+  register: ao_integrations
+
+- name: Resolve AO AAP integration id
+  ansible.builtin.set_fact:
+    ao_aap_integration_id: >-
+      {{
+        (
+          ao_integrations.json.resources
+          | default(ao_integrations.json.results | default([]))
+          | selectattr('integration_type', 'defined')
+          | selectattr('integration_type', 'equalto', 'ansible_automation_platform')
+          | map(attribute='id')
+          | first
+          | default(
+              (
+                ao_integrations.json.resources
+                | default(ao_integrations.json.results | default([]))
+                | selectattr('name', 'defined')
+                | selectattr('name', 'search', 'AAP')
+                | map(attribute='id')
+                | first
+                | default('', true)
+              ),
+              true
+            )
+        )
+      }}
+
+- name: Require AO AAP integration for job template nodes
+  ansible.builtin.assert:
+    that:
+      - (ao_aap_integration_id | default('') | length) > 0
+    fail_msg: >-
+      No AAP integration found in AO. In AO UI: Integrations → add Ansible
+      Automation Platform (or re-run AO Install so it wires 'APD AAP').
+      Then re-seed with seed_multipath_cve only.
+
+- name: Show AO AAP wiring used for Multipath CVE
+  ansible.builtin.debug:
+    msg: >-
+      Injecting AAP credential_id={{ ao_aap_credential_id | default('(none)') }}
+      integration_id={{ ao_aap_integration_id }} into aap_job_template nodes.
+
 - name: Read Multipath CVE workflow definition
   ansible.builtin.set_fact:
     __ao_workflow: "{{ lookup('file', playbook_dir ~ '/../demos/multipath-cve/ao/multipath-cve-routing.json') | from_json }}"
@@ -150,7 +201,10 @@
     __jt_overrides: >-
       {{
         (
-          {'organization_name': security_demo_organization}
+          {
+            'organization_name': security_demo_organization,
+            'integration_id': ao_aap_integration_id
+          }
           | combine(
               {'credential_id': ao_aap_credential_id}
               if (ao_aap_credential_id | default('') | length) > 0
