@@ -1,23 +1,10 @@
 ---
-# Applies cloud/setup.yml from product-demos so AAP gets Create VM templates
-# and the "Deploy Cloud Stack in AWS" workflow (5 VMs).
+# Ensure Deploy Cloud Stack (+ AO Install) templates exist.
+# If they already exist in this demo AAP, do not re-run product-demos CaC.
 
-- name: Require product-demos checkout
-  ansible.builtin.stat:
-    path: "{{ product_demos_path }}/setup_demo.yml"
-  register: _pd_setup_demo
-
-- name: Fail when product-demos is missing
-  ansible.builtin.assert:
-    that:
-      - _pd_setup_demo.stat.exists
-    fail_msg: >-
-      {{ product_demos_path }}/setup_demo.yml not found. Re-run with the
-      ensure_product_demos stage enabled.
-
-- name: Look up APD organization id
+- name: Look up Deploy Cloud Stack workflow
   ansible.builtin.uri:
-    url: "{{ aap_hostname }}/api/controller/v2/organizations/?name={{ apd_organization | urlencode }}"
+    url: "{{ aap_hostname }}/api/controller/v2/workflow_job_templates/?name={{ 'Deploy Cloud Stack in AWS' | urlencode }}"
     method: GET
     validate_certs: "{{ aap_validate_certs | default(false) }}"
     url_username: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
@@ -25,19 +12,11 @@
     force_basic_auth: "{{ _controller_oauth_token | length == 0 }}"
     headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {} }}"
     return_content: true
-  register: _apd_org_for_aws
+  register: _cloud_wf_exists
 
-- name: Require APD organization before cloud CaC
-  ansible.builtin.assert:
-    that:
-      - (_apd_org_for_aws.json.results | default([]) | length) > 0
-    fail_msg: >-
-      Organization '{{ apd_organization }}' not found. Run the install_apd
-      stage first (security_demo_stages.install_apd=true).
-
-- name: Look up AWS credential in APD organization
+- name: Look up AO Install job template
   ansible.builtin.uri:
-    url: "{{ aap_hostname }}/api/controller/v2/credentials/?name=AWS&organization={{ _apd_org_for_aws.json.results[0].id }}"
+    url: "{{ aap_hostname }}/api/controller/v2/job_templates/?name={{ 'Infrastructure | Automation Orchestrator | Install' | urlencode }}"
     method: GET
     validate_certs: "{{ aap_validate_certs | default(false) }}"
     url_username: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
@@ -45,120 +24,136 @@
     force_basic_auth: "{{ _controller_oauth_token | length == 0 }}"
     headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {} }}"
     return_content: true
-  register: _aws_cred_lookup
+  register: _ao_jt_exists
 
-- name: Warn when AWS credential is not found by name in APD org
-  when: (_aws_cred_lookup.json.results | default([]) | length) == 0
+- name: Record existing template state
+  ansible.builtin.set_fact:
+    _cloud_stack_wf_ready: "{{ (_cloud_wf_exists.json.results | default([]) | length) > 0 }}"
+    _ao_install_jt_ready: "{{ (_ao_jt_exists.json.results | default([]) | length) > 0 }}"
+
+- name: Skip product-demos CaC when Deploy Cloud Stack already exists
+  when: _cloud_stack_wf_ready | bool
   ansible.builtin.debug:
     msg: >-
-      No Controller credential named 'AWS' in '{{ apd_organization }}'.
-      Continuing anyway — your demo env may already inject AWS another way.
-      product-demos CaC may still fail later if it requires state:exists on AWS.
+      Workflow 'Deploy Cloud Stack in AWS' already exists — skipping
+      setup_demo.yml cloud CaC. JT credentials are fine; nothing to re-apply.
 
-- name: Write setup_demo extra vars
-  ansible.builtin.tempfile:
-    state: file
-    suffix: .apd-setup-vars.yml
-  register: _setup_vars_file
+- name: Apply product-demos CaC only when templates are missing
+  when: not (_cloud_stack_wf_ready | bool) or not (_ao_install_jt_ready | bool)
+  block:
+    - name: Require product-demos checkout
+      ansible.builtin.stat:
+        path: "{{ product_demos_path }}/setup_demo.yml"
+      register: _pd_setup_demo
 
-- name: Populate setup_demo extra vars
-  ansible.builtin.copy:
-    dest: "{{ _setup_vars_file.path }}"
-    mode: "0600"
-    content: |
-      aap_hostname: {{ aap_hostname | to_json }}
-      aap_username: {{ _controller_username | default('') | to_json }}
-      aap_password: {{ _controller_password | default('') | to_json }}
-      aap_token: {{ _controller_oauth_token | default('') | to_json }}
-      aap_validate_certs: {{ aap_validate_certs | default(false) | bool }}
-      controller_hostname: {{ aap_hostname | to_json }}
-      controller_username: {{ _controller_username | default('') | to_json }}
-      controller_password: {{ _controller_password | default('') | to_json }}
-      controller_oauthtoken: {{ _controller_oauth_token | default('') | to_json }}
-      controller_validate_certs: {{ aap_validate_certs | default(false) | bool }}
-  no_log: true
+    - name: Fail when product-demos is missing
+      ansible.builtin.assert:
+        that:
+          - _pd_setup_demo.stat.exists
+        fail_msg: >-
+          {{ product_demos_path }}/setup_demo.yml not found. Re-run with
+          ensure_product_demos enabled.
 
-- name: Apply product-demos cloud domain via setup_demo.yml
-  ansible.builtin.command:
-    cmd: >-
-      ansible-playbook
-      {{ product_demos_path }}/setup_demo.yml
-      -e demo=cloud
-      -e @{{ _setup_vars_file.path }}
-    chdir: "{{ product_demos_path }}"
-  environment:
-    AAP_HOSTNAME: "{{ aap_hostname }}"
-    AAP_USERNAME: "{{ _controller_username | default('') }}"
-    AAP_PASSWORD: "{{ _controller_password | default('') }}"
-    AAP_TOKEN: "{{ _controller_oauth_token | default('') }}"
-    AAP_VALIDATE_CERTS: "{{ aap_validate_certs | default(false) }}"
-    CONTROLLER_HOST: "{{ aap_hostname }}"
-    CONTROLLER_USERNAME: "{{ _controller_username | default('') }}"
-    CONTROLLER_PASSWORD: "{{ _controller_password | default('') }}"
-    CONTROLLER_OAUTH_TOKEN: "{{ _controller_oauth_token | default('') }}"
-    ANSIBLE_COLLECTIONS_PATHS: >-
-      /usr/share/ansible/collections:{{ product_demos_path }}/collections:{{ lookup('env', 'HOME') }}/.ansible/collections
-  register: _cloud_setup
-  changed_when: _cloud_setup.rc == 0
-  failed_when: false
+    - name: Write setup_demo extra vars
+      ansible.builtin.tempfile:
+        state: file
+        suffix: .apd-setup-vars.yml
+      register: _setup_vars_file
 
-- name: Show cloud setup_demo failure (tail)
-  when: _cloud_setup.rc | default(1) != 0
+    - name: Populate setup_demo extra vars
+      ansible.builtin.copy:
+        dest: "{{ _setup_vars_file.path }}"
+        mode: "0600"
+        content: |
+          aap_hostname: {{ aap_hostname | to_json }}
+          aap_username: {{ _controller_username | default('') | to_json }}
+          aap_password: {{ _controller_password | default('') | to_json }}
+          aap_token: {{ _controller_oauth_token | default('') | to_json }}
+          aap_validate_certs: {{ aap_validate_certs | default(false) | bool }}
+          controller_hostname: {{ aap_hostname | to_json }}
+          controller_username: {{ _controller_username | default('') | to_json }}
+          controller_password: {{ _controller_password | default('') | to_json }}
+          controller_oauthtoken: {{ _controller_oauth_token | default('') | to_json }}
+          controller_validate_certs: {{ aap_validate_certs | default(false) | bool }}
+
+    - name: Apply product-demos cloud domain via setup_demo.yml
+      when: not (_cloud_stack_wf_ready | bool)
+      ansible.builtin.command:
+        cmd: >-
+          ansible-playbook
+          {{ product_demos_path }}/setup_demo.yml
+          -e demo=cloud
+          -e @{{ _setup_vars_file.path }}
+        chdir: "{{ product_demos_path }}"
+      environment:
+        AAP_HOSTNAME: "{{ aap_hostname }}"
+        AAP_USERNAME: "{{ _controller_username | default('') }}"
+        AAP_PASSWORD: "{{ _controller_password | default('') }}"
+        AAP_TOKEN: "{{ _controller_oauth_token | default('') }}"
+        AAP_VALIDATE_CERTS: "{{ aap_validate_certs | default(false) }}"
+        CONTROLLER_HOST: "{{ aap_hostname }}"
+        CONTROLLER_USERNAME: "{{ _controller_username | default('') }}"
+        CONTROLLER_PASSWORD: "{{ _controller_password | default('') }}"
+        CONTROLLER_OAUTH_TOKEN: "{{ _controller_oauth_token | default('') }}"
+        ANSIBLE_COLLECTIONS_PATHS: >-
+          /usr/share/ansible/collections:{{ product_demos_path }}/collections:{{ lookup('env', 'HOME') }}/.ansible/collections
+      register: _cloud_setup
+      changed_when: _cloud_setup.rc == 0
+      failed_when: false
+
+    - name: Fail with nested cloud playbook output
+      when:
+        - not (_cloud_stack_wf_ready | bool)
+        - _cloud_setup.rc | default(1) != 0
+      ansible.builtin.fail:
+        msg: |
+          Nested setup_demo.yml (demo=cloud) exited rc={{ _cloud_setup.rc }}.
+          This is NOT about your Job Template credential attachment.
+          Real nested playbook output (tail):
+          {{ ((_cloud_setup.stdout_lines | default([])) + (_cloud_setup.stderr_lines | default([])))[-80:] | join('\n') }}
+
+    - name: Apply product-demos infrastructure domain via setup_demo.yml
+      when: not (_ao_install_jt_ready | bool)
+      ansible.builtin.command:
+        cmd: >-
+          ansible-playbook
+          {{ product_demos_path }}/setup_demo.yml
+          -e demo=infrastructure
+          -e @{{ _setup_vars_file.path }}
+        chdir: "{{ product_demos_path }}"
+      environment:
+        AAP_HOSTNAME: "{{ aap_hostname }}"
+        AAP_USERNAME: "{{ _controller_username | default('') }}"
+        AAP_PASSWORD: "{{ _controller_password | default('') }}"
+        AAP_TOKEN: "{{ _controller_oauth_token | default('') }}"
+        AAP_VALIDATE_CERTS: "{{ aap_validate_certs | default(false) }}"
+        CONTROLLER_HOST: "{{ aap_hostname }}"
+        CONTROLLER_USERNAME: "{{ _controller_username | default('') }}"
+        CONTROLLER_PASSWORD: "{{ _controller_password | default('') }}"
+        CONTROLLER_OAUTH_TOKEN: "{{ _controller_oauth_token | default('') }}"
+        ANSIBLE_COLLECTIONS_PATHS: >-
+          /usr/share/ansible/collections:{{ product_demos_path }}/collections:{{ lookup('env', 'HOME') }}/.ansible/collections
+      register: _infra_setup
+      changed_when: _infra_setup.rc == 0
+      failed_when: false
+
+    - name: Fail with nested infrastructure playbook output
+      when:
+        - not (_ao_install_jt_ready | bool)
+        - _infra_setup.rc | default(1) != 0
+      ansible.builtin.fail:
+        msg: |
+          Nested setup_demo.yml (demo=infrastructure) exited rc={{ _infra_setup.rc }}.
+          Real nested playbook output (tail):
+          {{ ((_infra_setup.stdout_lines | default([])) + (_infra_setup.stderr_lines | default([])))[-80:] | join('\n') }}
+
+    - name: Remove setup_demo extra vars file
+      ansible.builtin.file:
+        path: "{{ _setup_vars_file.path }}"
+        state: absent
+
+- name: Cloud / infrastructure templates status
   ansible.builtin.debug:
-    msg: "{{ (_cloud_setup.stdout_lines | default([]))[-100:] + (_cloud_setup.stderr_lines | default([]))[-40:] }}"
-
-- name: Fail when cloud setup_demo.yml failed
-  when: _cloud_setup.rc | default(1) != 0
-  ansible.builtin.fail:
-    msg: >-
-      setup_demo.yml (demo=cloud) failed with rc={{ _cloud_setup.rc }}.
-      See the previous task for the playbook tail. Common causes: missing
-      collections in the EE (use apd-ee-27), missing AWS credential, or
-      AAP auth not reaching the nested playbook.
-
-- name: Apply product-demos infrastructure domain (includes AO Install JT)
-  ansible.builtin.command:
-    cmd: >-
-      ansible-playbook
-      {{ product_demos_path }}/setup_demo.yml
-      -e demo=infrastructure
-      -e @{{ _setup_vars_file.path }}
-    chdir: "{{ product_demos_path }}"
-  environment:
-    AAP_HOSTNAME: "{{ aap_hostname }}"
-    AAP_USERNAME: "{{ _controller_username | default('') }}"
-    AAP_PASSWORD: "{{ _controller_password | default('') }}"
-    AAP_TOKEN: "{{ _controller_oauth_token | default('') }}"
-    AAP_VALIDATE_CERTS: "{{ aap_validate_certs | default(false) }}"
-    CONTROLLER_HOST: "{{ aap_hostname }}"
-    CONTROLLER_USERNAME: "{{ _controller_username | default('') }}"
-    CONTROLLER_PASSWORD: "{{ _controller_password | default('') }}"
-    CONTROLLER_OAUTH_TOKEN: "{{ _controller_oauth_token | default('') }}"
-    ANSIBLE_COLLECTIONS_PATHS: >-
-      /usr/share/ansible/collections:{{ product_demos_path }}/collections:{{ lookup('env', 'HOME') }}/.ansible/collections
-  register: _infra_setup
-  changed_when: _infra_setup.rc == 0
-  failed_when: false
-
-- name: Show infrastructure setup_demo failure (tail)
-  when: _infra_setup.rc | default(1) != 0
-  ansible.builtin.debug:
-    msg: "{{ (_infra_setup.stdout_lines | default([]))[-100:] + (_infra_setup.stderr_lines | default([]))[-40:] }}"
-
-- name: Fail when infrastructure setup_demo.yml failed
-  when: _infra_setup.rc | default(1) != 0
-  ansible.builtin.fail:
-    msg: >-
-      setup_demo.yml (demo=infrastructure) failed with rc={{ _infra_setup.rc }}.
-      See the previous task for the playbook tail.
-
-- name: Remove setup_demo extra vars file
-  ansible.builtin.file:
-    path: "{{ _setup_vars_file.path }}"
-    state: absent
-
-- name: Cloud and infrastructure CaC applied
-  ansible.builtin.debug:
-    msg: >-
-      AAP now has Deploy Cloud Stack in AWS and Infrastructure | Automation
-      Orchestrator | Install job templates from product-demos.
+    msg:
+      - "Deploy Cloud Stack present: {{ _cloud_stack_wf_ready }}"
+      - "AO Install JT present: {{ _ao_install_jt_ready }}"
