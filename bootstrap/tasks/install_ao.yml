@@ -1,36 +1,131 @@
 ---
-# Launch the existing APD job template that installs AO on OpenShift.
-# That JT already has OpenShift + AAP credentials attached in product-demos.
+# Launch APD JT: Infrastructure | Automation Orchestrator | Install
+# If missing, install APD infrastructure domain first via Single demo setup.
+
+- name: Shared AAP API auth facts
+  ansible.builtin.set_fact:
+    _aap_uri_user: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
+    _aap_uri_pass: "{{ _controller_password if _controller_oauth_token | length == 0 else omit }}"
+    _aap_uri_basic: "{{ _controller_oauth_token | length == 0 }}"
+    _aap_uri_headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {} }}"
 
 - name: Look up AO Install job template
   ansible.builtin.uri:
-    url: "{{ aap_hostname }}/api/controller/v2/job_templates/?name={{ 'Infrastructure | Automation Orchestrator | Install' | urlencode }}"
+    url: "{{ aap_hostname }}/api/controller/v2/job_templates/?name={{ ao_install_jt_name | default('Infrastructure | Automation Orchestrator | Install') | urlencode }}"
     method: GET
     validate_certs: "{{ aap_validate_certs | default(false) }}"
-    url_username: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
-    url_password: "{{ _controller_password if _controller_oauth_token | length == 0 else omit }}"
-    force_basic_auth: "{{ _controller_oauth_token | length == 0 }}"
-    headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {} }}"
+    url_username: "{{ _aap_uri_user }}"
+    url_password: "{{ _aap_uri_pass }}"
+    force_basic_auth: "{{ _aap_uri_basic }}"
+    headers: "{{ _aap_uri_headers }}"
     return_content: true
   register: _ao_jt_lookup
+
+- name: Look up APD | Single demo setup job template
+  when: (_ao_jt_lookup.json.results | default([]) | length) == 0
+  ansible.builtin.uri:
+    url: "{{ aap_hostname }}/api/controller/v2/job_templates/?name={{ 'APD | Single demo setup' | urlencode }}"
+    method: GET
+    validate_certs: "{{ aap_validate_certs | default(false) }}"
+    url_username: "{{ _aap_uri_user }}"
+    url_password: "{{ _aap_uri_pass }}"
+    force_basic_auth: "{{ _aap_uri_basic }}"
+    headers: "{{ _aap_uri_headers }}"
+    return_content: true
+  register: _apd_setup_jt
+
+- name: Install APD infrastructure domain when AO Install JT is missing
+  when:
+    - (_ao_jt_lookup.json.results | default([]) | length) == 0
+    - (_apd_setup_jt.json.results | default([]) | length) > 0
+  block:
+    - name: Launch APD | Single demo setup (demo=infrastructure)
+      ansible.builtin.uri:
+        url: "{{ aap_hostname }}/api/controller/v2/job_templates/{{ _apd_setup_jt.json.results[0].id }}/launch/"
+        method: POST
+        validate_certs: "{{ aap_validate_certs | default(false) }}"
+        url_username: "{{ _aap_uri_user }}"
+        url_password: "{{ _aap_uri_pass }}"
+        force_basic_auth: "{{ _aap_uri_basic }}"
+        headers: "{{ _aap_uri_headers | combine({'Content-Type': 'application/json'}) }}"
+        body_format: json
+        body:
+          extra_vars:
+            demo: infrastructure
+        status_code: [200, 201]
+      register: _apd_infra_setup_launch
+
+    - name: Wait for APD infrastructure demo setup
+      ansible.builtin.uri:
+        url: "{{ aap_hostname }}/api/controller/v2/jobs/{{ _apd_infra_setup_launch.json.id }}/"
+        method: GET
+        validate_certs: "{{ aap_validate_certs | default(false) }}"
+        url_username: "{{ _aap_uri_user }}"
+        url_password: "{{ _aap_uri_pass }}"
+        force_basic_auth: "{{ _aap_uri_basic }}"
+        headers: "{{ _aap_uri_headers }}"
+        return_content: true
+      register: _apd_infra_setup_status
+      until: _apd_infra_setup_status.json.status | default('pending') in ['successful', 'failed', 'error', 'canceled']
+      retries: 120
+      delay: 15
+
+    - name: Require APD infrastructure demo setup success
+      ansible.builtin.assert:
+        that:
+          - _apd_infra_setup_status.json.status == 'successful'
+        fail_msg: >-
+          APD | Single demo setup (demo=infrastructure) failed with
+          status={{ _apd_infra_setup_status.json.status }}.
+          Job id={{ _apd_infra_setup_launch.json.id }}
+
+    - name: Re-look up AO Install job template after infrastructure setup
+      ansible.builtin.uri:
+        url: "{{ aap_hostname }}/api/controller/v2/job_templates/?name={{ ao_install_jt_name | default('Infrastructure | Automation Orchestrator | Install') | urlencode }}"
+        method: GET
+        validate_certs: "{{ aap_validate_certs | default(false) }}"
+        url_username: "{{ _aap_uri_user }}"
+        url_password: "{{ _aap_uri_pass }}"
+        force_basic_auth: "{{ _aap_uri_basic }}"
+        headers: "{{ _aap_uri_headers }}"
+        return_content: true
+      register: _ao_jt_lookup
+
+- name: Search AO-related job templates when still missing
+  when: (_ao_jt_lookup.json.results | default([]) | length) == 0
+  ansible.builtin.uri:
+    url: "{{ aap_hostname }}/api/controller/v2/job_templates/?search=Orchestrator&page_size=50"
+    method: GET
+    validate_certs: "{{ aap_validate_certs | default(false) }}"
+    url_username: "{{ _aap_uri_user }}"
+    url_password: "{{ _aap_uri_pass }}"
+    force_basic_auth: "{{ _aap_uri_basic }}"
+    headers: "{{ _aap_uri_headers }}"
+    return_content: true
+  register: _ao_jt_search
 
 - name: Require AO Install job template
   ansible.builtin.assert:
     that:
       - (_ao_jt_lookup.json.results | default([]) | length) > 0
     fail_msg: >-
-      Job template 'Infrastructure | Automation Orchestrator | Install' not found.
-      Install Ansible Product Demos (infrastructure domain) on this AAP first.
+      Job template '{{ ao_install_jt_name | default('Infrastructure | Automation Orchestrator | Install') }}'
+      not found.
+      APD | Single demo setup present={{ (_apd_setup_jt.json.results | default([]) | length) > 0 }}.
+      Templates matching 'Orchestrator':
+      {{ _ao_jt_search.json.results | default([]) | map(attribute='name') | list }}.
+      Fix: run 'APD | Single demo setup' with extra var demo=infrastructure,
+      ensure OpenShift Credential + AAP Credential exist for that JT, then retry.
 
 - name: Launch AO Install job template
   ansible.builtin.uri:
     url: "{{ aap_hostname }}/api/controller/v2/job_templates/{{ _ao_jt_lookup.json.results[0].id }}/launch/"
     method: POST
     validate_certs: "{{ aap_validate_certs | default(false) }}"
-    url_username: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
-    url_password: "{{ _controller_password if _controller_oauth_token | length == 0 else omit }}"
-    force_basic_auth: "{{ _controller_oauth_token | length == 0 }}"
-    headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {'Content-Type': 'application/json'} }}"
+    url_username: "{{ _aap_uri_user }}"
+    url_password: "{{ _aap_uri_pass }}"
+    force_basic_auth: "{{ _aap_uri_basic }}"
+    headers: "{{ _aap_uri_headers | combine({'Content-Type': 'application/json'}) }}"
     body_format: json
     body:
       extra_vars:
@@ -52,10 +147,10 @@
     url: "{{ aap_hostname }}/api/controller/v2/jobs/{{ ao_install_job_id }}/"
     method: GET
     validate_certs: "{{ aap_validate_certs | default(false) }}"
-    url_username: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
-    url_password: "{{ _controller_password if _controller_oauth_token | length == 0 else omit }}"
-    force_basic_auth: "{{ _controller_oauth_token | length == 0 }}"
-    headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {} }}"
+    url_username: "{{ _aap_uri_user }}"
+    url_password: "{{ _aap_uri_pass }}"
+    force_basic_auth: "{{ _aap_uri_basic }}"
+    headers: "{{ _aap_uri_headers }}"
     return_content: true
   register: _ao_jt_status
   until: _ao_jt_status.json.status | default('pending') in ['successful', 'failed', 'error', 'canceled']
@@ -69,3 +164,4 @@
     fail_msg: >-
       AO Install finished with status={{ _ao_jt_status.json.status }}.
       Inspect {{ ao_install_job_url }}
+      Tip: that JT needs OpenShift Credential + AAP Credential attached in APD.
