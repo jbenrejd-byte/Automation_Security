@@ -45,7 +45,6 @@
         create_vm_vm_deployment: "{{ create_vm_vm_deployment }}"
     status_code: [200, 201]
   register: _cloud_wf_launch
-  no_log: true
 
 - name: Record launched workflow job id
   ansible.builtin.set_fact:

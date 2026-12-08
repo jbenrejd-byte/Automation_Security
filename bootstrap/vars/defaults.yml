@@ -30,7 +30,9 @@ cloud_stack_wait_timeout: 3600
 
 product_demos_repo: https://github.com/ansible/product-demos.git
 product_demos_ref: main
-product_demos_path: /tmp/apd-product-demos
+# Resolved again in ensure_product_demos to playbook_dir/../.apd-cache/product-demos
+# (AAP EEs often block creating/ensuring /tmp itself).
+product_demos_path: "{{ playbook_dir }}/../.apd-cache/product-demos"
 
 apd_organization: Ansible Product Demos (APD)
 apd_inventory: Ansible Product Demos Inventory

@@ -37,7 +37,6 @@
     AAP_TOKEN: "{{ _controller_oauth_token }}"
   register: _ao_install
   changed_when: "'Automation Orchestrator deployment complete' in (_ao_install.stdout | default('')) or 'changed=1' in (_ao_install.stdout | default(''))"
-  no_log: true
 
 - name: Resolve AO route after install
   kubernetes.core.k8s_info:

@@ -78,7 +78,6 @@
     ao_api_host: "{{ ao_seed_route.resources[0].spec.host }}"
     ao_api_url: "https://{{ ao_seed_route.resources[0].spec.host }}/api/v1"
     ao_admin_password: "{{ ao_seed_admin_secret.resources[0].data.password | b64decode }}"
-  no_log: true
 
 - name: Log in to Automation Orchestrator API
   ansible.builtin.uri:
@@ -91,7 +90,6 @@
     validate_certs: false
     status_code: [200]
   register: ao_login
-  no_log: true
   until: ao_login.status | default(0) == 200
   retries: 30
   delay: 5
@@ -99,7 +97,6 @@
 - name: Store AO API token
   ansible.builtin.set_fact:
     ao_api_token: "{{ ao_login.json.access_token }}"
-  no_log: true
 
 - name: Wire AO ↔ AAP integration using product-demos tasks
   ansible.builtin.include_tasks: "{{ product_demos_path }}/infrastructure/ao/tasks/resolve_aap_token.yml"
@@ -125,7 +122,6 @@
     validate_certs: false
     return_content: true
   register: ao_projects
-  no_log: true
 
 - name: Select AO project id
   ansible.builtin.set_fact:
@@ -208,7 +204,6 @@
     validate_certs: false
     return_content: true
   register: __ao_existing_workflows
-  no_log: true
 
 - name: Select existing Multipath CVE workflow
   ansible.builtin.set_fact:
@@ -237,7 +232,6 @@
     body: "{{ __ao_payload }}"
     validate_certs: false
     status_code: [200, 201]
-  no_log: true
 
 - name: Update Multipath CVE AO workflow
   when: __ao_existing | length > 0
@@ -255,7 +249,6 @@
       change_description: Synchronized by Automation_Security bootstrap
     validate_certs: false
     status_code: [200, 202]
-  no_log: true
 
 - name: Report Multipath CVE workflow seeded
   ansible.builtin.debug:

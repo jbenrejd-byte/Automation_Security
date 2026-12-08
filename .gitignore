@@ -1,4 +1,5 @@
 vendor/
+.apd-cache/
 bootstrap/vars/demo_env.yml
 *.retry
 .deployment_id

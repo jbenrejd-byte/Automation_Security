@@ -1,7 +1,14 @@
 ---
-- name: Ensure vendor directory exists
+# Clone product-demos under the project tree (writable in AAP jobs).
+# Never mkdir system paths like /tmp — EE policy returns EPERM on those.
+
+- name: Resolve product-demos path under the project
+  ansible.builtin.set_fact:
+    product_demos_path: "{{ playbook_dir }}/../.apd-cache/product-demos"
+
+- name: Ensure product-demos cache directory exists
   ansible.builtin.file:
-    path: "{{ product_demos_path | dirname }}"
+    path: "{{ product_demos_path }}"
     state: directory
     mode: "0755"
 

@@ -39,7 +39,6 @@
       aap_password: {{ _controller_password | to_json }}
       aap_token: {{ _controller_oauth_token | to_json }}
       aap_validate_certs: {{ aap_validate_certs | default(false) | bool }}
-  no_log: true
 
 - name: Run product-demos install-apd.yml
   when: (_apd_org_lookup.json.results | default([]) | length) == 0
