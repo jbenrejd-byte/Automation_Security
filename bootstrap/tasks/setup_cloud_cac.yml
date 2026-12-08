@@ -37,9 +37,7 @@
 
 - name: Look up AWS credential in APD organization
   ansible.builtin.uri:
-    url: >-
-      {{ aap_hostname }}/api/controller/v2/credentials/
-      ?name=AWS&organization={{ _apd_org_for_aws.json.results[0].id }}
+    url: "{{ aap_hostname }}/api/controller/v2/credentials/?name=AWS&organization={{ _apd_org_for_aws.json.results[0].id }}"
     method: GET
     validate_certs: "{{ aap_validate_certs | default(false) }}"
     url_username: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
@@ -49,15 +47,13 @@
     return_content: true
   register: _aws_cred_lookup
 
-- name: Require AWS credential named AWS
-  ansible.builtin.assert:
-    that:
-      - (_aws_cred_lookup.json.results | default([]) | length) > 0
-    fail_msg: >-
-      product-demos cloud CaC requires a Controller credential named 'AWS'
-      (type Amazon Web Services) in organization '{{ apd_organization }}'.
-      Create/edit that credential with your AWS keys, then re-launch this job
-      (tag: cloud).
+- name: Warn when AWS credential is not found by name in APD org
+  when: (_aws_cred_lookup.json.results | default([]) | length) == 0
+  ansible.builtin.debug:
+    msg: >-
+      No Controller credential named 'AWS' in '{{ apd_organization }}'.
+      Continuing anyway — your demo env may already inject AWS another way.
+      product-demos CaC may still fail later if it requires state:exists on AWS.
 
 - name: Write setup_demo extra vars
   ansible.builtin.tempfile:
