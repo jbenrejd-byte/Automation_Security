@@ -1,35 +1,131 @@
 ---
-# Launch existing APD workflow: Deploy Cloud Stack in AWS (5 VMs).
+# 1) If needed, apply APD cloud domain via "APD | Single demo setup" (demo=cloud)
+# 2) Launch "Deploy Cloud Stack in AWS" (5 VMs)
+
+- name: Shared AAP API auth facts
+  ansible.builtin.set_fact:
+    _aap_uri_user: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
+    _aap_uri_pass: "{{ _controller_password if _controller_oauth_token | length == 0 else omit }}"
+    _aap_uri_basic: "{{ _controller_oauth_token | length == 0 }}"
+    _aap_uri_headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {} }}"
 
 - name: Look up Deploy Cloud Stack workflow
   ansible.builtin.uri:
-    url: "{{ aap_hostname }}/api/controller/v2/workflow_job_templates/?name={{ 'Deploy Cloud Stack in AWS' | urlencode }}"
+    url: "{{ aap_hostname }}/api/controller/v2/workflow_job_templates/?name={{ cloud_stack_workflow_name | default('Deploy Cloud Stack in AWS') | urlencode }}"
     method: GET
     validate_certs: "{{ aap_validate_certs | default(false) }}"
-    url_username: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
-    url_password: "{{ _controller_password if _controller_oauth_token | length == 0 else omit }}"
-    force_basic_auth: "{{ _controller_oauth_token | length == 0 }}"
-    headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {} }}"
+    url_username: "{{ _aap_uri_user }}"
+    url_password: "{{ _aap_uri_pass }}"
+    force_basic_auth: "{{ _aap_uri_basic }}"
+    headers: "{{ _aap_uri_headers }}"
     return_content: true
   register: _cloud_wf_lookup
+
+- name: Look up APD | Single demo setup job template
+  when: (_cloud_wf_lookup.json.results | default([]) | length) == 0
+  ansible.builtin.uri:
+    url: "{{ aap_hostname }}/api/controller/v2/job_templates/?name={{ 'APD | Single demo setup' | urlencode }}"
+    method: GET
+    validate_certs: "{{ aap_validate_certs | default(false) }}"
+    url_username: "{{ _aap_uri_user }}"
+    url_password: "{{ _aap_uri_pass }}"
+    force_basic_auth: "{{ _aap_uri_basic }}"
+    headers: "{{ _aap_uri_headers }}"
+    return_content: true
+  register: _apd_setup_jt
+
+- name: Install APD cloud domain when Deploy Cloud Stack is missing
+  when:
+    - (_cloud_wf_lookup.json.results | default([]) | length) == 0
+    - (_apd_setup_jt.json.results | default([]) | length) > 0
+  block:
+    - name: Launch APD | Single demo setup (demo=cloud)
+      ansible.builtin.uri:
+        url: "{{ aap_hostname }}/api/controller/v2/job_templates/{{ _apd_setup_jt.json.results[0].id }}/launch/"
+        method: POST
+        validate_certs: "{{ aap_validate_certs | default(false) }}"
+        url_username: "{{ _aap_uri_user }}"
+        url_password: "{{ _aap_uri_pass }}"
+        force_basic_auth: "{{ _aap_uri_basic }}"
+        headers: "{{ _aap_uri_headers | combine({'Content-Type': 'application/json'}) }}"
+        body_format: json
+        body:
+          extra_vars:
+            demo: cloud
+        status_code: [200, 201]
+      register: _apd_cloud_setup_launch
+
+    - name: Wait for APD cloud demo setup
+      ansible.builtin.uri:
+        url: "{{ aap_hostname }}/api/controller/v2/jobs/{{ _apd_cloud_setup_launch.json.id }}/"
+        method: GET
+        validate_certs: "{{ aap_validate_certs | default(false) }}"
+        url_username: "{{ _aap_uri_user }}"
+        url_password: "{{ _aap_uri_pass }}"
+        force_basic_auth: "{{ _aap_uri_basic }}"
+        headers: "{{ _aap_uri_headers }}"
+        return_content: true
+      register: _apd_cloud_setup_status
+      until: _apd_cloud_setup_status.json.status | default('pending') in ['successful', 'failed', 'error', 'canceled']
+      retries: 120
+      delay: 15
+
+    - name: Require APD cloud demo setup success
+      ansible.builtin.assert:
+        that:
+          - _apd_cloud_setup_status.json.status == 'successful'
+        fail_msg: >-
+          APD | Single demo setup (demo=cloud) failed with
+          status={{ _apd_cloud_setup_status.json.status }}.
+          Job id={{ _apd_cloud_setup_launch.json.id }}
+
+    - name: Re-look up Deploy Cloud Stack workflow after cloud setup
+      ansible.builtin.uri:
+        url: "{{ aap_hostname }}/api/controller/v2/workflow_job_templates/?name={{ cloud_stack_workflow_name | default('Deploy Cloud Stack in AWS') | urlencode }}"
+        method: GET
+        validate_certs: "{{ aap_validate_certs | default(false) }}"
+        url_username: "{{ _aap_uri_user }}"
+        url_password: "{{ _aap_uri_pass }}"
+        force_basic_auth: "{{ _aap_uri_basic }}"
+        headers: "{{ _aap_uri_headers }}"
+        return_content: true
+      register: _cloud_wf_lookup
+
+- name: List workflow templates when Deploy Cloud Stack is still missing
+  when: (_cloud_wf_lookup.json.results | default([]) | length) == 0
+  ansible.builtin.uri:
+    url: "{{ aap_hostname }}/api/controller/v2/workflow_job_templates/?search=Cloud&page_size=50"
+    method: GET
+    validate_certs: "{{ aap_validate_certs | default(false) }}"
+    url_username: "{{ _aap_uri_user }}"
+    url_password: "{{ _aap_uri_pass }}"
+    force_basic_auth: "{{ _aap_uri_basic }}"
+    headers: "{{ _aap_uri_headers }}"
+    return_content: true
+  register: _cloud_wf_search
 
 - name: Require Deploy Cloud Stack workflow
   ansible.builtin.assert:
     that:
       - (_cloud_wf_lookup.json.results | default([]) | length) > 0
     fail_msg: >-
-      Workflow 'Deploy Cloud Stack in AWS' not found on this AAP.
-      Your demo env should already have Ansible Product Demos cloud templates.
+      Workflow '{{ cloud_stack_workflow_name | default('Deploy Cloud Stack in AWS') }}'
+      not found.
+      APD | Single demo setup present={{ (_apd_setup_jt.json.results | default([]) | length) > 0 }}.
+      Workflows matching 'Cloud':
+      {{ _cloud_wf_search.json.results | default([]) | map(attribute='name') | list }}.
+      Fix: in AAP run job template 'APD | Single demo setup' with extra var demo=cloud,
+      or set cloud_stack_workflow_name to an existing workflow name.
 
 - name: Launch Deploy Cloud Stack in AWS
   ansible.builtin.uri:
     url: "{{ aap_hostname }}/api/controller/v2/workflow_job_templates/{{ _cloud_wf_lookup.json.results[0].id }}/launch/"
     method: POST
     validate_certs: "{{ aap_validate_certs | default(false) }}"
-    url_username: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
-    url_password: "{{ _controller_password if _controller_oauth_token | length == 0 else omit }}"
-    force_basic_auth: "{{ _controller_oauth_token | length == 0 }}"
-    headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {'Content-Type': 'application/json'} }}"
+    url_username: "{{ _aap_uri_user }}"
+    url_password: "{{ _aap_uri_pass }}"
+    force_basic_auth: "{{ _aap_uri_basic }}"
+    headers: "{{ _aap_uri_headers | combine({'Content-Type': 'application/json'}) }}"
     body_format: json
     body:
       extra_vars:
@@ -59,10 +155,10 @@
     url: "{{ aap_hostname }}/api/controller/v2/workflow_jobs/{{ cloud_stack_workflow_job_id }}/"
     method: GET
     validate_certs: "{{ aap_validate_certs | default(false) }}"
-    url_username: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
-    url_password: "{{ _controller_password if _controller_oauth_token | length == 0 else omit }}"
-    force_basic_auth: "{{ _controller_oauth_token | length == 0 }}"
-    headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {} }}"
+    url_username: "{{ _aap_uri_user }}"
+    url_password: "{{ _aap_uri_pass }}"
+    force_basic_auth: "{{ _aap_uri_basic }}"
+    headers: "{{ _aap_uri_headers }}"
     return_content: true
   register: _cloud_wf_status
   until: _cloud_wf_status.json.status | default('pending') in ['successful', 'failed', 'error', 'canceled']
