@@ -1,54 +1,20 @@
 ---
-# LOCAL RUNS ONLY. Not needed when launching from AAP (use credentials +
-# extra vars / survey instead). demo_env.yml is gitignored.
-#
-#   cp bootstrap/vars/demo_env.yml.example bootstrap/vars/demo_env.yml
+# Local runs only. From AAP, use JT credentials + extra vars instead.
 
-# --- What this bootstrap runs ---
-security_demo_stages:
-  ensure_product_demos: true
-  install_apd: true
-  setup_cloud_cac: true
-  provision_cloud_stack: true
-  install_ao: true
-  seed_multipath_cve: true
-
-# --- Existing AAP ---
 aap_hostname: https://aap.example.com
 aap_username: admin
 aap_password: "CHANGE_ME"
-# aap_token: ""
 aap_validate_certs: false
 
-# --- OpenShift (for Automation Orchestrator install) ---
 K8S_AUTH_HOST: https://api.openshift.example.com:6443
 K8S_AUTH_API_KEY: "CHANGE_ME"
 K8S_AUTH_VERIFY_SSL: false
 
-ao_operator_channel: stable
-ao_namespace: automation-orchestrator
-
-# --- AWS survey defaults for Deploy Cloud Stack ---
 create_vm_aws_region: us-east-2
-create_vm_aws_owner_tag: security-demo
-vm_environment: Prod
-aws_key_name: aws-test-key
-create_vm_aws_keypair_name: aws-test-key
-create_vm_aws_securitygroup_name: aws-test-sg
-create_vm_aws_vpc_subnet_name: aws-test-subnet
-create_vm_vm_deployment: cloud_stack
-cloud_stack_email: you@example.com
-cloud_stack_wait_timeout: 3600
+create_vm_aws_owner_tag: jarod
+cloud_stack_email: jbenrejd@redhat.com
 
-# --- Product demos / Multipath CVE ---
-product_demos_repo: https://github.com/ansible/product-demos.git
-product_demos_ref: main
-multipath_cve_project_name: Security Demo - Multipath CVE
-multipath_cve_project_scm_url: https://github.com/jbenrejd-byte/Automation_Security.git
-multipath_cve_scm_branch: main
-multipath_cve_machine_credential: APD Machine Credential
-
-apd_organization: Ansible Product Demos (APD)
-apd_inventory: Ansible Product Demos Inventory
-security_demo_organization: "{{ apd_organization }}"
-security_demo_inventory: "{{ apd_inventory }}"
+security_demo_stages:
+  provision_cloud_stack: true
+  install_ao: true
+  seed_multipath_cve: true

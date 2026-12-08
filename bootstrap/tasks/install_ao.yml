@@ -1,56 +1,71 @@
 ---
-# Installs Automation Orchestrator on the attached OpenShift cluster using
-# product-demos infrastructure/ao/install.yml (aapctl install ao + seed).
-# Requires aapctl + kubectl in PATH (use APD EE via ansible-navigator if needed).
+# Launch the existing APD job template that installs AO on OpenShift.
+# That JT already has OpenShift + AAP credentials attached in product-demos.
 
-- name: Require aapctl for AO install
-  ansible.builtin.command:
-    cmd: aapctl version
-  register: _aapctl_ok
-  changed_when: false
+- name: Look up AO Install job template
+  ansible.builtin.uri:
+    url: "{{ aap_hostname }}/api/controller/v2/job_templates/?name={{ 'Infrastructure | Automation Orchestrator | Install' | urlencode }}"
+    method: GET
+    validate_certs: "{{ aap_validate_certs | default(false) }}"
+    url_username: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
+    url_password: "{{ _controller_password if _controller_oauth_token | length == 0 else omit }}"
+    force_basic_auth: "{{ _controller_oauth_token | length == 0 }}"
+    headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {} }}"
+    return_content: true
+  register: _ao_jt_lookup
 
-- name: Install Automation Orchestrator via product-demos playbook
-  ansible.builtin.command:
-    cmd: >-
-      ansible-playbook
-      {{ product_demos_path }}/infrastructure/ao/install.yml
-      -e ao_operator_channel={{ ao_operator_channel | default('stable') }}
-      -e aap_hostname={{ aap_hostname }}
-      -e CONTROLLER_HOST={{ aap_hostname }}
-      -e CONTROLLER_USERNAME={{ _controller_username | quote }}
-      -e CONTROLLER_PASSWORD={{ _controller_password | quote }}
-      {{ '-e CONTROLLER_OAUTH_TOKEN=' ~ (_controller_oauth_token | quote) if _controller_oauth_token | length > 0 else '' }}
-  args:
-    chdir: "{{ product_demos_path }}"
-  environment:
-    K8S_AUTH_HOST: "{{ K8S_AUTH_HOST }}"
-    K8S_AUTH_API_KEY: "{{ K8S_AUTH_API_KEY }}"
-    K8S_AUTH_VERIFY_SSL: "{{ K8S_AUTH_VERIFY_SSL | default(false) }}"
-    K8S_AUTH_SSL_CA_CERT: "{{ K8S_AUTH_SSL_CA_CERT | default('') }}"
-    CONTROLLER_HOST: "{{ aap_hostname }}"
-    CONTROLLER_USERNAME: "{{ _controller_username }}"
-    CONTROLLER_PASSWORD: "{{ _controller_password }}"
-    CONTROLLER_OAUTH_TOKEN: "{{ _controller_oauth_token }}"
-    AAP_HOSTNAME: "{{ aap_hostname }}"
-    AAP_USERNAME: "{{ _controller_username }}"
-    AAP_PASSWORD: "{{ _controller_password }}"
-    AAP_TOKEN: "{{ _controller_oauth_token }}"
-  register: _ao_install
-  changed_when: "'Automation Orchestrator deployment complete' in (_ao_install.stdout | default('')) or 'changed=1' in (_ao_install.stdout | default(''))"
+- name: Require AO Install job template
+  ansible.builtin.assert:
+    that:
+      - (_ao_jt_lookup.json.results | default([]) | length) > 0
+    fail_msg: >-
+      Job template 'Infrastructure | Automation Orchestrator | Install' not found.
+      Install Ansible Product Demos (infrastructure domain) on this AAP first.
 
-- name: Resolve AO route after install
-  kubernetes.core.k8s_info:
-    api_version: route.openshift.io/v1
-    kind: Route
-    name: automation-orchestrator
-    namespace: "{{ ao_namespace | default('automation-orchestrator') }}"
-  register: _ao_route
-  retries: 20
-  delay: 6
-  until: (_ao_route.resources | default([]) | length) > 0
-  failed_when: false
+- name: Launch AO Install job template
+  ansible.builtin.uri:
+    url: "{{ aap_hostname }}/api/controller/v2/job_templates/{{ _ao_jt_lookup.json.results[0].id }}/launch/"
+    method: POST
+    validate_certs: "{{ aap_validate_certs | default(false) }}"
+    url_username: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
+    url_password: "{{ _controller_password if _controller_oauth_token | length == 0 else omit }}"
+    force_basic_auth: "{{ _controller_oauth_token | length == 0 }}"
+    headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {'Content-Type': 'application/json'} }}"
+    body_format: json
+    body:
+      extra_vars:
+        ao_operator_channel: "{{ ao_operator_channel | default('stable') }}"
+    status_code: [200, 201]
+  register: _ao_jt_launch
 
-- name: Show AO URL when route is present
-  when: (_ao_route.resources | default([]) | length) > 0
+- name: Record AO Install job
+  ansible.builtin.set_fact:
+    ao_install_job_id: "{{ _ao_jt_launch.json.id }}"
+    ao_install_job_url: "{{ aap_hostname }}/#/jobs/playbook/{{ _ao_jt_launch.json.id }}"
+
+- name: Show AO Install job
   ansible.builtin.debug:
-    msg: "Automation Orchestrator UI: https://{{ _ao_route.resources[0].spec.host }}"
+    msg: "Launched AO Install job {{ ao_install_job_id }} — {{ ao_install_job_url }}"
+
+- name: Wait for AO Install job to finish
+  ansible.builtin.uri:
+    url: "{{ aap_hostname }}/api/controller/v2/jobs/{{ ao_install_job_id }}/"
+    method: GET
+    validate_certs: "{{ aap_validate_certs | default(false) }}"
+    url_username: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
+    url_password: "{{ _controller_password if _controller_oauth_token | length == 0 else omit }}"
+    force_basic_auth: "{{ _controller_oauth_token | length == 0 }}"
+    headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {} }}"
+    return_content: true
+  register: _ao_jt_status
+  until: _ao_jt_status.json.status | default('pending') in ['successful', 'failed', 'error', 'canceled']
+  retries: "{{ ((ao_install_wait_timeout | default(3600) | int) / 20) | int }}"
+  delay: 20
+
+- name: Fail if AO Install did not succeed
+  ansible.builtin.assert:
+    that:
+      - _ao_jt_status.json.status == 'successful'
+    fail_msg: >-
+      AO Install finished with status={{ _ao_jt_status.json.status }}.
+      Inspect {{ ao_install_job_url }}

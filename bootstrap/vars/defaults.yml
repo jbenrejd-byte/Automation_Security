@@ -1,13 +1,7 @@
 ---
-# Non-secret defaults (safe to commit). Overridden by:
-#   1) bootstrap/vars/demo_env.yml (local runs)
-#   2) AAP job template extra vars / survey
-#   3) Credential env injectors (CONTROLLER_*, K8S_AUTH_*, AAP_*)
+# Defaults for launching existing APD templates + seeding Multipath CVE.
 
 security_demo_stages:
-  ensure_product_demos: true
-  install_apd: true
-  setup_cloud_cac: true
   provision_cloud_stack: true
   install_ao: true
   seed_multipath_cve: true
@@ -16,6 +10,7 @@ aap_validate_certs: false
 
 ao_operator_channel: stable
 ao_namespace: automation-orchestrator
+ao_install_wait_timeout: 3600
 
 create_vm_aws_region: us-east-2
 create_vm_aws_owner_tag: security-demo
@@ -28,15 +23,8 @@ create_vm_vm_deployment: cloud_stack
 cloud_stack_email: you@example.com
 cloud_stack_wait_timeout: 3600
 
-product_demos_repo: https://github.com/ansible/product-demos.git
-product_demos_ref: main
-# Resolved again in ensure_product_demos to playbook_dir/../.apd-cache/product-demos
-# (AAP EEs often block creating/ensuring /tmp itself).
-product_demos_path: "{{ playbook_dir }}/../.apd-cache/product-demos"
-
 apd_organization: Ansible Product Demos (APD)
 apd_inventory: Ansible Product Demos Inventory
-apd_project: Ansible Project Demos
 
 multipath_cve_project_name: Security Demo - Multipath CVE
 multipath_cve_project_scm_url: https://github.com/jbenrejd-byte/Automation_Security.git

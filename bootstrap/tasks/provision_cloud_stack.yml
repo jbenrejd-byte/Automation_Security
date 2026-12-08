@@ -1,6 +1,5 @@
 ---
-# Launches the product-demos "Deploy Cloud Stack in AWS" workflow on AAP.
-# Creates 5 VMs: aws-rhel9, aws-rhel10, aws-dc, aws_win1, reports.
+# Launch existing APD workflow: Deploy Cloud Stack in AWS (5 VMs).
 
 - name: Look up Deploy Cloud Stack workflow
   ansible.builtin.uri:
@@ -19,8 +18,8 @@
     that:
       - (_cloud_wf_lookup.json.results | default([]) | length) > 0
     fail_msg: >-
-      Workflow 'Deploy Cloud Stack in AWS' not found. Ensure the cloud CaC
-      stage succeeded (security_demo_stages.setup_cloud_cac=true).
+      Workflow 'Deploy Cloud Stack in AWS' not found on this AAP.
+      Your demo env should already have Ansible Product Demos cloud templates.
 
 - name: Launch Deploy Cloud Stack in AWS
   ansible.builtin.uri:
@@ -46,16 +45,16 @@
     status_code: [200, 201]
   register: _cloud_wf_launch
 
-- name: Record launched workflow job id
+- name: Record cloud stack job
   ansible.builtin.set_fact:
     cloud_stack_workflow_job_id: "{{ _cloud_wf_launch.json.id }}"
     cloud_stack_workflow_job_url: "{{ aap_hostname }}/#/jobs/workflow/{{ _cloud_wf_launch.json.id }}"
 
-- name: Show cloud stack workflow job
+- name: Show cloud stack job
   ansible.builtin.debug:
-    msg: "Launched Deploy Cloud Stack workflow job {{ cloud_stack_workflow_job_id }} — {{ cloud_stack_workflow_job_url }}"
+    msg: "Launched Deploy Cloud Stack job {{ cloud_stack_workflow_job_id }} — {{ cloud_stack_workflow_job_url }}"
 
-- name: Wait for cloud stack workflow to finish
+- name: Wait for cloud stack workflow
   ansible.builtin.uri:
     url: "{{ aap_hostname }}/api/controller/v2/workflow_jobs/{{ cloud_stack_workflow_job_id }}/"
     method: GET
@@ -70,10 +69,10 @@
   retries: "{{ ((cloud_stack_wait_timeout | default(3600) | int) / 15) | int }}"
   delay: 15
 
-- name: Fail if cloud stack workflow did not succeed
+- name: Require cloud stack success
   ansible.builtin.assert:
     that:
       - _cloud_wf_status.json.status == 'successful'
     fail_msg: >-
-      Deploy Cloud Stack finished with status={{ _cloud_wf_status.json.status }}.
-      Inspect {{ cloud_stack_workflow_job_url }}
+      Deploy Cloud Stack status={{ _cloud_wf_status.json.status }}.
+      See {{ cloud_stack_workflow_job_url }}

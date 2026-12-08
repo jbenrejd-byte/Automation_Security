@@ -1,30 +1,6 @@
 ---
-# 1) Create AAP project + job templates for Multipath CVE playbooks (CaC)
-# 2) Push the AO workflow JSON into Automation Orchestrator
-
-- name: Detect git remote for this repo when SCM URL not set
-  when: (multipath_cve_project_scm_url | default('') | length) == 0
-  block:
-    - name: Read git remote origin
-      ansible.builtin.command:
-        cmd: git -C {{ playbook_dir }}/.. remote get-url origin
-      register: _repo_remote
-      changed_when: false
-      failed_when: false
-
-    - name: Use detected origin as project SCM URL
-      when: _repo_remote.rc == 0 and (_repo_remote.stdout | trim | length) > 0
-      ansible.builtin.set_fact:
-        multipath_cve_project_scm_url: "{{ _repo_remote.stdout | trim }}"
-
-- name: Require a Git URL AAP can sync for Multipath CVE playbooks
-  ansible.builtin.assert:
-    that:
-      - (multipath_cve_project_scm_url | default('') | length) > 0
-    fail_msg: >-
-      Set multipath_cve_project_scm_url (extra var / defaults.yml) to a Git URL
-      AAP can clone (this Automation_Security repo). Push the repo first, then
-      re-run with --tags cve.
+# Create Multipath CVE AAP job templates, then import the AO workflow JSON.
+# AO Install (previous step) already wires AAP into AO.
 
 - name: Load Multipath CVE CaC variables
   ansible.builtin.include_vars:
@@ -40,7 +16,6 @@
     controller_oauthtoken: "{{ _controller_oauth_token | default(omit, true) }}"
     controller_validate_certs: "{{ aap_validate_certs | default(false) }}"
     controller_dependency_check: false
-    # ansible.platform / aap_* aliases used by newer collection versions
     aap_hostname: "{{ aap_hostname }}"
     aap_username: "{{ _controller_username | default(omit, true) }}"
     aap_password: "{{ _controller_password | default(omit, true) }}"
@@ -71,7 +46,9 @@
     that:
       - (ao_seed_route.resources | default([]) | length) > 0
       - (ao_seed_admin_secret.resources | default([]) | length) > 0
-    fail_msg: AO route or admin password secret missing — was install_ao successful?
+    fail_msg: >-
+      AO route/password not found. Attach an OpenShift credential to this job
+      and confirm AO Install succeeded.
 
 - name: Set AO API connection facts
   ansible.builtin.set_fact:
@@ -97,21 +74,6 @@
 - name: Store AO API token
   ansible.builtin.set_fact:
     ao_api_token: "{{ ao_login.json.access_token }}"
-
-- name: Wire AO ↔ AAP integration using product-demos tasks
-  ansible.builtin.include_tasks: "{{ product_demos_path }}/infrastructure/ao/tasks/resolve_aap_token.yml"
-
-- name: Wire AAP credential into AO
-  ansible.builtin.include_tasks: "{{ product_demos_path }}/infrastructure/ao/tasks/wire_aap_integration.yml"
-  vars:
-    ao_aap_credential_name: APD AAP Token
-    ao_aap_integration_name: APD AAP
-    ao_organization: "{{ security_demo_organization }}"
-    ao_aap_base_url: "{{ aap_hostname }}"
-
-- name: Read Multipath CVE workflow definition
-  ansible.builtin.set_fact:
-    __ao_workflow: "{{ lookup('file', playbook_dir ~ '/../demos/multipath-cve/ao/multipath-cve-routing.json') | from_json }}"
 
 - name: Find AO default project
   ansible.builtin.uri:
@@ -147,8 +109,34 @@
         )
       }}
 
-- name: Rewrite organization_name and AAP credential on JT nodes
+- name: List AO credentials to find AAP credential
+  ansible.builtin.uri:
+    url: "{{ ao_api_url }}/credentials?limit=100"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ ao_api_token }}"
+    validate_certs: false
+    return_content: true
+  register: ao_credentials
+
+- name: Resolve AO AAP credential id when present
   ansible.builtin.set_fact:
+    ao_aap_credential_id: >-
+      {{
+        (
+          ao_credentials.json.resources
+          | default(ao_credentials.json.results | default([]))
+          | selectattr('name', 'defined')
+          | selectattr('name', 'search', 'AAP')
+          | map(attribute='id')
+          | first
+          | default('', true)
+        )
+      }}
+
+- name: Read Multipath CVE workflow definition
+  ansible.builtin.set_fact:
+    __ao_workflow: "{{ lookup('file', playbook_dir ~ '/../demos/multipath-cve/ao/multipath-cve-routing.json') | from_json }}"
     __ao_nodes_normalized: []
 
 - name: Normalize each workflow node
@@ -161,10 +149,14 @@
     __node_params: "{{ __node_in.parameters | default({}) }}"
     __jt_overrides: >-
       {{
-        {
-          'organization_name': security_demo_organization,
-          'credential_id': ao_aap_credential_id
-        }
+        (
+          {'organization_name': security_demo_organization}
+          | combine(
+              {'credential_id': ao_aap_credential_id}
+              if (ao_aap_credential_id | default('') | length) > 0
+              else {}
+            )
+        )
         if __node_in.type == 'aap_job_template'
         else {}
       }}
@@ -175,13 +167,12 @@
         })
       }}
 
-- name: Build AO workflow create/update payload
+- name: Build AO workflow payload
   ansible.builtin.set_fact:
     __ao_payload:
       name: "{{ __ao_workflow.name }}"
       description: "{{ __ao_workflow.description | default('') }}"
       labels:
-        apd: "true"
         source: Automation_Security
         source_file: multipath-cve-routing.json
         demo: multipath-cve
@@ -255,4 +246,3 @@
     msg:
       - "AO workflow seeded: {{ __ao_payload.name }}"
       - "AO UI: https://{{ ao_api_host }}"
-      - "AAP templates live under project '{{ multipath_cve_project_name }}'"

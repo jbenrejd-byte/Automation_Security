@@ -1,5 +1,5 @@
 ---
-- name: Resolve AAP / OpenShift connection from vars or credential env
+- name: Resolve AAP connection from vars or credential env
   ansible.builtin.set_fact:
     aap_hostname: >-
       {{
@@ -19,37 +19,29 @@
     K8S_AUTH_VERIFY_SSL: "{{ K8S_AUTH_VERIFY_SSL | default(lookup('env', 'K8S_AUTH_VERIFY_SSL') | default(false, true), true) }}"
     K8S_AUTH_SSL_CA_CERT: "{{ K8S_AUTH_SSL_CA_CERT | default(lookup('env', 'K8S_AUTH_SSL_CA_CERT'), true) }}"
 
-- name: Normalize controller connection facts
+- name: Normalize controller facts
   ansible.builtin.set_fact:
     _controller_host: "{{ aap_hostname }}"
     _controller_username: "{{ aap_username | default('') }}"
     _controller_password: "{{ aap_password | default('') }}"
     _controller_oauth_token: "{{ aap_token | default('') }}"
-    product_demos_path: "{{ playbook_dir }}/../.apd-cache/product-demos"
+    _aap_auth_headers: >-
+      {{
+        {'Authorization': 'Bearer ' ~ (aap_token | default('')), 'Content-Type': 'application/json'}
+        if (aap_token | default('') | length) > 0
+        else {'Content-Type': 'application/json'}
+      }}
 
-- name: Require AAP credentials
+- name: Require AAP auth
   ansible.builtin.assert:
     that:
       - aap_hostname | length > 0
       - (_controller_oauth_token | length > 0) or (_controller_username | length > 0 and _controller_password | length > 0)
     fail_msg: >-
-      Missing AAP auth. From AAP: attach a Controller/AAP credential that
-      injects CONTROLLER_HOST + token or username/password. Locally: set
-      aap_hostname and aap_token (or username/password) via demo_env.yml
-      or -e extra vars.
+      Attach an AAP/Controller credential to this job template
+      (CONTROLLER_HOST + token or username/password).
 
-- name: Require OpenShift credentials when AO install is enabled
-  when: _stage_ao | bool
-  ansible.builtin.assert:
-    that:
-      - (K8S_AUTH_HOST | default('') | length) > 0
-      - (K8S_AUTH_API_KEY | default('') | length) > 0
-    fail_msg: >-
-      AO install needs OpenShift API access. From AAP: attach an
-      'OpenShift or Kubernetes API Bearer Token' credential (K8S_AUTH_HOST
-      + K8S_AUTH_API_KEY). Locally: set those in demo_env.yml or -e.
-
-- name: Ping AAP gateway
+- name: Ping AAP
   ansible.builtin.uri:
     url: "{{ aap_hostname }}/api/gateway/v1/ping/"
     method: GET
@@ -59,27 +51,11 @@
     force_basic_auth: "{{ _controller_oauth_token | length == 0 }}"
     headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {} }}"
     status_code: [200]
-  register: _aap_ping
 
-- name: Show AAP reachability
+- name: Show plan
   ansible.builtin.debug:
-    msg: "AAP reachable at {{ aap_hostname }} (gateway ping ok)"
-
-- name: Check aapctl availability when AO install is enabled
-  when: _stage_ao | bool
-  ansible.builtin.command:
-    cmd: aapctl version
-  register: _aapctl_version
-  changed_when: false
-  failed_when: false
-
-- name: Warn if aapctl is missing
-  when:
-    - _stage_ao | bool
-    - _aapctl_version.rc | default(1) != 0
-  ansible.builtin.debug:
-    msg: >-
-      aapctl was not found on this host. AO install will fail unless you run
-      this playbook from an execution environment that includes aapctl
-      (for example quay.io/ansible-product-demos/apd-ee-27:latest via
-      ansible-navigator), or install aapctl locally.
+    msg:
+      - "AAP: {{ aap_hostname }}"
+      - "Will launch: Deploy Cloud Stack in AWS = {{ _stage_cloud_stack }}"
+      - "Will launch: Infrastructure | Automation Orchestrator | Install = {{ _stage_ao }}"
+      - "Will seed Multipath CVE workflow = {{ _stage_cve }}"
