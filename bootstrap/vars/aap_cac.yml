@@ -20,12 +20,15 @@ controller_projects:
 
 controller_templates:
   - name: CVE Enrichment - Correlate Alert
-    description: Correlate CVE alert context before AI triage / route decision
+    description: Live host correlation (packages, updateinfo, listeners) before AI triage
     organization: "{{ security_demo_organization }}"
     project: "{{ multipath_cve_project_name }}"
     playbook: demos/multipath-cve/playbooks/cve_enrichment.yml
     inventory: "{{ security_demo_inventory }}"
+    credentials:
+      - "{{ multipath_cve_machine_credential | default('APD Machine Credential') }}"
     ask_variables_on_launch: true
+    ask_limit_on_launch: true
     use_fact_cache: true
 
   - name: Create AI Triage Report
@@ -38,12 +41,15 @@ controller_templates:
     use_fact_cache: true
 
   - name: Container Test - Validate Patch Before Production
-    description: Pre-production container/image validation for the proposed patch
+    description: Pre-prod dnf check-update + optional podman UBI install for mapped package
     organization: "{{ security_demo_organization }}"
     project: "{{ multipath_cve_project_name }}"
     playbook: demos/multipath-cve/playbooks/container_test_validate.yml
     inventory: "{{ security_demo_inventory }}"
+    credentials:
+      - "{{ multipath_cve_machine_credential | default('APD Machine Credential') }}"
     ask_variables_on_launch: true
+    ask_limit_on_launch: true
     use_fact_cache: true
 
   - name: CVE Mitigate - Apply Compensating Controls
@@ -71,7 +77,7 @@ controller_templates:
     use_fact_cache: true
 
   - name: Add GitOps - Create PR
-    description: Open a GitOps PR for the remediation change (demo stub unless Gitea wired)
+    description: Materialize GitOps change set; open GitHub PR when token/repo configured
     organization: "{{ security_demo_organization }}"
     project: "{{ multipath_cve_project_name }}"
     playbook: demos/multipath-cve/playbooks/gitops_create_pr.yml
@@ -98,7 +104,7 @@ controller_templates:
     use_fact_cache: true
 
   - name: Add ITSM - Notify Create Ticket
-    description: Enrich ITSM with CVE context (demo stub unless OpenFlake wired)
+    description: Persist ITSM change record; POST webhook when itsm_webhook_url is set
     organization: "{{ security_demo_organization }}"
     project: "{{ multipath_cve_project_name }}"
     playbook: demos/multipath-cve/playbooks/itsm_notify.yml

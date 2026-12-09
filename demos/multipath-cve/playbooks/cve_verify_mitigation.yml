@@ -1,26 +1,50 @@
 ---
 - name: CVE Verify - Verify Mitigation Controls in Place
-  hosts: "{{ target_host | default('all') }}"
-  gather_facts: false
+  hosts: "{{ target_host | default('aws-rhel9') }}"
+  gather_facts: true
   become: true
+  vars_files:
+    - ../vars/cve_remediation.yml
   vars:
     cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
-    mitigation_marker: "/etc/security-demo/mitigations/{{ cve_id }}.applied"
+    mitigation_block_port: "{{ mitigation_block_port | default(2323) }}"
+    mitigation_marker: "{{ mitigation_profile.evidence_dir }}/mitigations/{{ cve_id }}.applied"
+    _rich_rule: 'rule family="ipv4" port port="{{ mitigation_block_port }}" protocol="tcp" reject'
 
   tasks:
-    - name: Check compensating control marker
+    - name: Check mitigation evidence file
       ansible.builtin.stat:
         path: "{{ mitigation_marker }}"
       register: _mitigation_stat
 
-    - name: Fail when mitigation is missing
+    - name: Fail when evidence file is missing
       when: not _mitigation_stat.stat.exists
       ansible.builtin.fail:
-        msg: "Mitigation marker missing on {{ inventory_hostname }} for {{ cve_id }}"
+        msg: "Mitigation evidence missing on {{ inventory_hostname }} for {{ cve_id }}"
 
-    - name: Confirm mitigation present
-      ansible.builtin.debug:
-        msg: "Verified compensating control for {{ cve_id }} on {{ inventory_hostname }}"
+    - name: List active firewalld rich rules
+      ansible.builtin.command:
+        cmd: firewall-cmd --list-rich-rules
+      register: _fw_rules
+      changed_when: false
+
+    - name: Confirm compensating rich rule is active
+      ansible.builtin.assert:
+        that:
+          - _rich_rule in (_fw_rules.stdout_lines | default([]))
+            or (_fw_rules.stdout | default('') is search(mitigation_block_port | string))
+        fail_msg: >-
+          Expected firewalld reject for port {{ mitigation_block_port }} not found on
+          {{ inventory_hostname }}. rules={{ _fw_rules.stdout }}
+        success_msg: "firewalld compensating control verified for {{ cve_id }}"
+
+    - name: Verify sysctl compensating values
+      ansible.builtin.command:
+        cmd: "sysctl -n {{ item.key }}"
+      register: _sysctl_check
+      changed_when: false
+      failed_when: _sysctl_check.stdout | trim != (item.value | string)
+      loop: "{{ mitigation_profile.sysctl | dict2items }}"
 
     - name: Publish verification artifact
       ansible.builtin.set_stats:
@@ -28,3 +52,4 @@
           mitigation_verified: "true"
           cve_id: "{{ cve_id }}"
           verified_hosts: "{{ ansible_play_hosts | join(',') }}"
+          firewalld_rules: "{{ _fw_rules.stdout }}"

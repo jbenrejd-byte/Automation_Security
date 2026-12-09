@@ -1,33 +1,93 @@
 ---
+# Pre-prod validation: confirm the CVE-mapped package has a fix available and
+# that a disposable container can install/update it before production patching.
 - name: Container Test - Validate Patch Before Production
-  hosts: localhost
-  connection: local
-  gather_facts: false
+  hosts: "{{ target_host | default('aws-rhel9') }}"
+  gather_facts: true
+  become: true
+  vars_files:
+    - ../vars/cve_remediation.yml
   vars:
     cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
-    target_host: "{{ target_host | default('aws-rhel9') }}"
-    # Set to false to exercise the failed branch in demos
-    force_container_test_pass: "{{ force_container_test_pass | default(true) }}"
+    force_container_test_pass: "{{ force_container_test_pass | default('') }}"
+    _pkg: "{{ cve_package_map[cve_id] | default('openssl') }}"
+    validation_image: "{{ validation_image | default('registry.access.redhat.com/ubi9/ubi-minimal:latest') }}"
 
   tasks:
-    - name: Simulate pre-production container / image validation
-      ansible.builtin.debug:
-        msg: >-
-          Validating patched image for {{ cve_id }} before promoting to
-          {{ target_host }}. (Demo simulation — replace with real build/test.)
+    - name: Collect package facts on target
+      ansible.builtin.package_facts:
+        manager: auto
 
-    - name: Record container test result
+    - name: Require mapped package to be installed (or skip to openssl fallback state)
       ansible.builtin.set_fact:
-        container_test_passed: "{{ force_container_test_pass | bool }}"
+        _pkg_present: "{{ _pkg in ansible_facts.packages }}"
+        _pkg_version: "{{ ansible_facts.packages[_pkg][0].version ~ '-' ~ ansible_facts.packages[_pkg][0].release
+          if _pkg in ansible_facts.packages else 'n/a' }}"
 
-    - name: Fail loudly when container validation fails
-      when: not container_test_passed
+    - name: Check whether a newer package is available from repos
+      ansible.builtin.command:
+        cmd: "dnf -q check-update {{ _pkg }}"
+      register: _check_update
+      changed_when: false
+      failed_when: false
+      # dnf check-update: 0=none, 100=updates available, other=error
+
+    - name: Detect podman for disposable image validation
+      ansible.builtin.command:
+        cmd: podman --version
+      register: _podman
+      changed_when: false
+      failed_when: false
+
+    - name: Run disposable UBI package refresh dry-run when podman exists
+      when: _podman.rc == 0
+      ansible.builtin.command:
+        cmd: >-
+          podman run --rm {{ validation_image }}
+          microdnf -y install {{ _pkg }}
+      register: _container_install
+      changed_when: false
+      failed_when: false
+
+    - name: Decide container/pre-prod test result
+      ansible.builtin.set_fact:
+        container_test_passed: >-
+          {{
+            (force_container_test_pass | string | length > 0 and (force_container_test_pass | bool))
+            or
+            (
+              (force_container_test_pass | string | length == 0)
+              and _pkg_present
+              and (
+                _check_update.rc in [0, 100]
+                and (_podman.rc != 0 or _container_install.rc == 0)
+              )
+            )
+          }}
+        validation_detail:
+          package: "{{ _pkg }}"
+          installed_version: "{{ _pkg_version }}"
+          updates_available: "{{ _check_update.rc == 100 }}"
+          check_update_rc: "{{ _check_update.rc }}"
+          podman_used: "{{ _podman.rc == 0 }}"
+          container_install_rc: "{{ _container_install.rc | default('skipped') }}"
+
+    - name: Show validation detail
+      ansible.builtin.debug:
+        var: validation_detail
+
+    - name: Fail when pre-prod validation does not pass
+      when: not (container_test_passed | bool)
       ansible.builtin.fail:
-        msg: "Container test failed for {{ cve_id }} — blocking production patch."
+        msg: >-
+          Pre-prod validation failed for {{ cve_id }} / package {{ _pkg }} on
+          {{ inventory_hostname }}. detail={{ validation_detail }}
 
     - name: Publish container test artifact
       ansible.builtin.set_stats:
         data:
-          container_test_passed: "{{ 'true' if container_test_passed else 'false' }}"
+          container_test_passed: "{{ 'true' if (container_test_passed | bool) else 'false' }}"
           cve_id: "{{ cve_id }}"
-          validated_image: "demo-registry.local/app:{{ cve_id | lower | regex_replace('[^a-z0-9]+', '-') }}"
+          mapped_package: "{{ _pkg }}"
+          validated_image: "{{ validation_image if _podman.rc == 0 else 'host-dnf-check' }}"
+          validation_detail_json: "{{ validation_detail | to_json }}"

@@ -6,18 +6,81 @@
   vars:
     cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
     target_host: "{{ target_host | default('aws-rhel9') }}"
+    controller_host: "{{ lookup('env', 'TOWER_HOST') | default(lookup('env', 'CONTROLLER_HOST') | default('', true), true) }}"
+    controller_token: "{{ lookup('env', 'TOWER_OAUTH_TOKEN') | default(lookup('env', 'CONTROLLER_OAUTH_TOKEN') | default('', true), true) }}"
+    project_name: "{{ multipath_cve_project_name | default('Security Demo - Multipath CVE') }}"
+    follow_on_jt: "{{ follow_on_jt | default('Patch and Verify in Production') }}"
 
   tasks:
-    - name: Simulate SCM project sync + remediation template launch
+    - name: Sync Multipath CVE project in AAP when controller env is present
+      when:
+        - (controller_host | length) > 0
+        - (controller_token | length) > 0
+      block:
+        - name: Lookup project id
+          ansible.builtin.uri:
+            url: "{{ controller_host }}/api/controller/v2/projects/?name={{ project_name | urlencode }}"
+            method: GET
+            headers:
+              Authorization: "Bearer {{ controller_token }}"
+            validate_certs: false
+          register: _proj
+
+        - name: Trigger project update
+          when: (_proj.json.results | default([]) | length) > 0
+          ansible.builtin.uri:
+            url: "{{ controller_host }}/api/controller/v2/projects/{{ _proj.json.results[0].id }}/update/"
+            method: POST
+            headers:
+              Authorization: "Bearer {{ controller_token }}"
+            status_code: [200, 201, 202]
+            validate_certs: false
+          register: _sync
+
+        - name: Lookup follow-on job template
+          ansible.builtin.uri:
+            url: "{{ controller_host }}/api/controller/v2/job_templates/?name={{ follow_on_jt | urlencode }}"
+            method: GET
+            headers:
+              Authorization: "Bearer {{ controller_token }}"
+            validate_certs: false
+          register: _jt
+
+        - name: Launch follow-on remediation job template
+          when: (_jt.json.results | default([]) | length) > 0
+          ansible.builtin.uri:
+            url: "{{ controller_host }}/api/controller/v2/job_templates/{{ _jt.json.results[0].id }}/launch/"
+            method: POST
+            headers:
+              Authorization: "Bearer {{ controller_token }}"
+            body_format: json
+            body:
+              limit: "{{ target_host }}"
+              extra_vars:
+                cve_id: "{{ cve_id }}"
+                target_host: "{{ target_host }}"
+            status_code: [200, 201]
+            validate_certs: false
+          register: _launch
+
+    - name: Record SCM sync outcome
+      ansible.builtin.set_fact:
+        scm_mode: "{{ 'controller_api' if (controller_host | length) > 0 and (controller_token | length) > 0 else 'artifact_only' }}"
+        launched_job_id: "{{ _launch.json.id | default('') }}"
+
+    - name: Show SCM sync result
       ansible.builtin.debug:
-        msg: >-
-          Demo: SCM sync complete. Would launch remediation job for
-          {{ cve_id }} limited to {{ target_host }}.
+        msg:
+          - "mode={{ scm_mode }}"
+          - "cve={{ cve_id }} limit={{ target_host }}"
+          - "launched_job_id={{ launched_job_id | default('(none)') }}"
 
     - name: Publish SCM sync artifact
       ansible.builtin.set_stats:
         data:
           scm_synced: "true"
-          remediation_launched: "true"
+          scm_mode: "{{ scm_mode }}"
+          remediation_launched: "{{ 'true' if (launched_job_id | string | length) > 0 else 'false' }}"
+          launched_job_id: "{{ launched_job_id | default('') }}"
           cve_id: "{{ cve_id }}"
           target_host: "{{ target_host }}"

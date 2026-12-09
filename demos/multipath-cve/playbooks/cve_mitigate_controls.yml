@@ -1,29 +1,78 @@
 ---
 - name: CVE Mitigate - Apply Compensating Controls
-  hosts: "{{ target_host | default('all') }}"
+  hosts: "{{ target_host | default('aws-rhel9') }}"
   gather_facts: true
   become: true
+  vars_files:
+    - ../vars/cve_remediation.yml
   vars:
     cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
-    mitigation_marker: "/etc/security-demo/mitigations/{{ cve_id }}.applied"
+    recommended_controls: "{{ recommended_controls | default('') }}"
+    mitigation_block_port: "{{ mitigation_block_port | default(2323) }}"
+    mitigation_marker: "{{ mitigation_profile.evidence_dir }}/mitigations/{{ cve_id }}.applied"
+    _rich_rule: 'rule family="ipv4" port port="{{ mitigation_block_port }}" protocol="tcp" reject'
 
   tasks:
-    - name: Ensure mitigation marker directory exists
+    - name: Ensure firewalld is installed
+      ansible.builtin.package:
+        name: firewalld
+        state: present
+
+    - name: Start and enable firewalld
+      ansible.builtin.service:
+        name: firewalld
+        state: started
+        enabled: true
+
+    - name: Apply compensating firewalld rich rule (permanent)
+      ansible.builtin.command:
+        cmd: firewall-cmd --permanent --add-rich-rule='{{ _rich_rule }}'
+      register: _fw_perm
+      changed_when: "'already' not in (_fw_perm.stdout | default('') | lower)"
+      failed_when: >-
+        _fw_perm.rc != 0 and 'already' not in (_fw_perm.stdout | default('') | lower)
+        and 'ALREADY' not in (_fw_perm.stderr | default(''))
+
+    - name: Apply compensating firewalld rich rule (runtime)
+      ansible.builtin.command:
+        cmd: firewall-cmd --add-rich-rule='{{ _rich_rule }}'
+      register: _fw_run
+      changed_when: "'already' not in (_fw_run.stdout | default('') | lower)"
+      failed_when: false
+
+    - name: Apply compensating sysctl hardening
+      ansible.builtin.command:
+        cmd: "sysctl -w {{ item.key }}={{ item.value }}"
+      loop: "{{ mitigation_profile.sysctl | dict2items }}"
+      changed_when: true
+
+    - name: Persist sysctl compensating settings
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/99-security-demo-mitigation.conf
+        mode: "0644"
+        content: |
+          # Managed by Multipath CVE mitigation for {{ cve_id }}
+          {% for key, value in mitigation_profile.sysctl.items() %}
+          {{ key }} = {{ value }}
+          {% endfor %}
+
+    - name: Ensure evidence directory exists
       ansible.builtin.file:
         path: "{{ mitigation_marker | dirname }}"
         state: directory
         mode: "0755"
 
-    - name: Apply demo compensating control marker
+    - name: Write mitigation evidence pack
       ansible.builtin.copy:
         dest: "{{ mitigation_marker }}"
         mode: "0644"
         content: |
           cve={{ cve_id }}
           host={{ inventory_hostname }}
-          applied_at={{ ansible_date_time.iso8601 | default(lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ')) }}
-          control=demo-compensating-control
-          note=Replace with firewall/SELinux/feature-disable controls for the real CVE.
+          applied_at={{ ansible_date_time.iso8601 }}
+          firewalld_rich_rule={{ _rich_rule }}
+          sysctl={{ mitigation_profile.sysctl | to_json }}
+          recommended_controls={{ recommended_controls }}
 
     - name: Publish mitigation artifact
       ansible.builtin.set_stats:
@@ -31,4 +80,5 @@
           mitigation_applied: "true"
           cve_id: "{{ cve_id }}"
           mitigation_marker: "{{ mitigation_marker }}"
+          mitigation_port_blocked: "{{ mitigation_block_port | string }}"
           mitigated_hosts: "{{ ansible_play_hosts | join(',') }}"

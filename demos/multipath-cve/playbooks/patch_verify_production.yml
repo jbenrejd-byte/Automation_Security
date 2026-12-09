@@ -1,43 +1,79 @@
 ---
 - name: Patch and Verify in Production
-  hosts: "{{ target_host | default('all') }}"
+  hosts: "{{ target_host | default('aws-rhel9') }}"
   gather_facts: true
   become: true
+  vars_files:
+    - ../vars/cve_remediation.yml
   vars:
     cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
-    patch_marker: "/etc/security-demo/patches/{{ cve_id }}.applied"
+    _pkg: "{{ cve_package_map[cve_id] | default('openssl') }}"
+    patch_marker: "{{ mitigation_profile.evidence_dir }}/patches/{{ cve_id }}.applied"
 
   tasks:
-    - name: Ensure patch evidence directory exists
+    - name: Collect pre-patch package facts
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Record pre-patch version
+      ansible.builtin.set_fact:
+        _before: "{{ ansible_facts.packages[_pkg][0].version ~ '-' ~ ansible_facts.packages[_pkg][0].release
+          if _pkg in ansible_facts.packages else 'not-installed' }}"
+
+    - name: Apply latest package from subscribed repos
+      ansible.builtin.dnf:
+        name: "{{ _pkg }}"
+        state: latest
+        update_cache: true
+      register: _dnf_patch
+
+    - name: Refresh package facts after patch
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Record post-patch version
+      ansible.builtin.set_fact:
+        _after: "{{ ansible_facts.packages[_pkg][0].version ~ '-' ~ ansible_facts.packages[_pkg][0].release
+          if _pkg in ansible_facts.packages else 'not-installed' }}"
+
+    - name: Ensure evidence directory exists
       ansible.builtin.file:
         path: "{{ patch_marker | dirname }}"
         state: directory
         mode: "0755"
 
-    - name: Record demo production patch application
+    - name: Write production patch evidence
       ansible.builtin.copy:
         dest: "{{ patch_marker }}"
         mode: "0644"
         content: |
           cve={{ cve_id }}
           host={{ inventory_hostname }}
-          applied_at={{ ansible_date_time.iso8601 | default(lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ')) }}
-          note=Demo marker. Replace with dnf/yum update, reboot gates, and health checks.
+          package={{ _pkg }}
+          version_before={{ _before }}
+          version_after={{ _after }}
+          dnf_changed={{ _dnf_patch.changed }}
+          applied_at={{ ansible_date_time.iso8601 }}
 
-    - name: Post-check — marker must exist
-      ansible.builtin.stat:
-        path: "{{ patch_marker }}"
-      register: _patch_stat
-
-    - name: Assert patch evidence present
+    - name: Post-check — package must be installed
       ansible.builtin.assert:
         that:
-          - _patch_stat.stat.exists
-        fail_msg: "Production patch evidence missing for {{ cve_id }} on {{ inventory_hostname }}"
+          - _pkg in ansible_facts.packages
+        fail_msg: "Package {{ _pkg }} not installed after patch attempt for {{ cve_id }}"
+
+    - name: Basic host health — sshd still running
+      ansible.builtin.command:
+        cmd: systemctl is-active sshd
+      register: _sshd
+      changed_when: false
+      failed_when: _sshd.rc != 0
 
     - name: Publish production patch artifact
       ansible.builtin.set_stats:
         data:
           production_patched: "true"
           cve_id: "{{ cve_id }}"
+          mapped_package: "{{ _pkg }}"
+          version_before: "{{ _before }}"
+          version_after: "{{ _after }}"
           patched_hosts: "{{ ansible_play_hosts | join(',') }}"

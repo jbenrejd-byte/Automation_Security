@@ -1,0 +1,21 @@
+---
+# Maps demo CVEs to real packages / compensating controls on RHEL cloud-stack VMs.
+# Unknown CVEs fall back to openssl (always present on RHEL).
+
+cve_package_map:
+  CVE-2024-3094: xz
+  CVE-2024-6387: openssh
+  CVE-2023-38408: openssh
+  CVE-2023-44487: httpd
+  CVE-2021-44228: java-17-openjdk-headless
+
+mitigation_profile:
+  evidence_dir: /etc/security-demo
+  sysctl:
+    net.ipv4.conf.all.rp_filter: "1"
+    net.ipv4.conf.default.rp_filter: "1"
+
+# Controller EE paths (no root required). Host evidence stays under /etc/security-demo/.
+gitops_artifact_dir: /tmp/security-demo/gitops
+itsm_artifact_dir: /tmp/security-demo/itsm
+audit_artifact_dir: /tmp/security-demo/audit

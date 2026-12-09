@@ -3,13 +3,33 @@
   hosts: localhost
   connection: local
   gather_facts: true
+  become: false
+  vars_files:
+    - ../vars/cve_remediation.yml
   vars:
     cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
     target_host: "{{ target_host | default('aws-rhel9') }}"
     route: "{{ route | default('unknown') }}"
     ticket_id: "{{ ticket_id | default('N/A') }}"
+    ai_reasoning: "{{ ai_reasoning | default('') }}"
+    _slug: "{{ cve_id | lower | regex_replace('[^a-z0-9]+', '-') }}"
 
   tasks:
+    - name: Collect available evidence paths
+      ansible.builtin.set_fact:
+        _evidence_paths:
+          mitigation: "/etc/security-demo/mitigations/{{ cve_id }}.applied"
+          patch: "/etc/security-demo/patches/{{ cve_id }}.applied"
+          gitops: "{{ gitops_artifact_dir }}/{{ _slug }}/MERGED"
+          itsm: "{{ itsm_artifact_dir }}/{{ ticket_id }}.json"
+
+    - name: Stat evidence files on controller where present
+      ansible.builtin.stat:
+        path: "{{ item.value }}"
+      loop: "{{ _evidence_paths | dict2items }}"
+      register: _stats
+      failed_when: false
+
     - name: Build auditor-ready evidence pack
       ansible.builtin.set_fact:
         evidence_pack:
@@ -17,11 +37,25 @@
           target_host: "{{ target_host }}"
           route: "{{ route }}"
           ticket_id: "{{ ticket_id }}"
+          ai_reasoning: "{{ ai_reasoning }}"
           closed_at: "{{ ansible_date_time.iso8601 }}"
-          evidence:
-            - Job history retained in AAP / AO
-            - Route decision and approvals captured in AO audit log
-            - Post-check / mitigation markers on target hosts
+          evidence_present: "{{ dict(_stats.results | map(attribute='item.key') | list | zip(_stats.results | map(attribute='stat.exists') | list)) }}"
+          notes:
+            - Host remediation evidence lives on the target under /etc/security-demo/
+            - GitOps/ITSM artifacts persist under /tmp/security-demo/ on the controller EE
+            - AO retains approvals, agentic outputs, and job history as the audit trail
+
+    - name: Persist close-loop evidence pack
+      ansible.builtin.file:
+        path: "{{ audit_artifact_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Write evidence pack JSON
+      ansible.builtin.copy:
+        dest: "{{ audit_artifact_dir }}/{{ _slug }}-{{ ansible_date_time.epoch }}.json"
+        mode: "0644"
+        content: "{{ evidence_pack | to_nice_json }}\n"
 
     - name: Show close-loop summary
       ansible.builtin.debug:
