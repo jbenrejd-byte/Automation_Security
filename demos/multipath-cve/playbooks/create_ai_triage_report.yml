@@ -6,34 +6,48 @@
   vars:
     cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
     target_host: "{{ target_host | default('aws-rhel9') }}"
-    route: "{{ route | default('patch') }}"
+    route: "{{ route | default('mitigate') }}"
     severity: "{{ severity | default('high') }}"
+    ai_reasoning: "{{ ai_reasoning | default('') }}"
+    triage_summary: "{{ triage_summary | default('') }}"
 
   tasks:
-    - name: Build demo AI triage report
+    - name: Build triage report artifacts
       ansible.builtin.set_fact:
-        triage_report: |
-          # AI Triage Report — {{ cve_id }}
-          Target: {{ target_host }}
-          Severity: {{ severity }}
-          Recommended route: {{ route }}
+        pr_title: "security: remediate {{ cve_id }} on {{ target_host }}"
+        pr_body: |
+          ## AI Triage Report — {{ cve_id }}
 
-          Summary:
-          Automated triage recommends {{ 'vendor patch + policy-gated production change'
-            if route == 'patch' else 'compensating controls while awaiting vendor errata' }}.
+          **Target:** {{ target_host }}
+          **Severity:** {{ severity }}
+          **Route:** {{ route }}
 
-          Next actions:
-          1. Enrich ITSM ticket with this report
-          2. Open GitOps PR for durable remediation
-          3. Verify and attach evidence pack before close
+          ### Summary
+          {{ triage_summary | default('Automated triage completed.') }}
+
+          ### Reasoning
+          {{ ai_reasoning | default('N/A') }}
+
+          ### Recommended next actions
+          1. Approve compensating controls (mitigation path)
+          2. Enrich ITSM with this report
+          3. Verify controls and attach evidence before close
+        change_summary: >-
+          {{ cve_id }} on {{ target_host }} routed to {{ route }}
+          (severity={{ severity }})
 
     - name: Show triage report
       ansible.builtin.debug:
-        var: triage_report
+        msg:
+          - "Title: {{ pr_title }}"
+          - "{{ pr_body }}"
 
-    - name: Publish triage report artifact
+    - name: Publish triage report artifacts
       ansible.builtin.set_stats:
         data:
-          triage_report: "{{ triage_report }}"
           cve_id: "{{ cve_id }}"
           route: "{{ route }}"
+          pr_title: "{{ pr_title }}"
+          pr_body: "{{ pr_body }}"
+          change_summary: "{{ change_summary }}"
+          triage_report: "{{ pr_body }}"

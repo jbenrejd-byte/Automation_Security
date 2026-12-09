@@ -1,0 +1,38 @@
+---
+- name: CVE Enrichment - Correlate Alert
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
+    target_host: "{{ target_host | default('aws-rhel9') }}"
+    severity: "{{ severity | default('critical') }}"
+    ticket_id: "{{ ticket_id | default('') }}"
+
+  tasks:
+    - name: Build enrichment payload
+      ansible.builtin.set_fact:
+        enrichment:
+          cve_id: "{{ cve_id }}"
+          target_host: "{{ target_host }}"
+          severity: "{{ severity }}"
+          ticket_id: "{{ ticket_id }}"
+          sources:
+            - EDA webhook / manual trigger
+            - Inventory host correlation
+            - Severity classification
+          correlated_at: "{{ lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ') }}"
+
+    - name: Show enrichment
+      ansible.builtin.debug:
+        var: enrichment
+
+    - name: Publish enrichment artifacts for AO
+      ansible.builtin.set_stats:
+        data:
+          cve_id: "{{ cve_id }}"
+          target_host: "{{ target_host }}"
+          severity: "{{ severity }}"
+          ticket_id: "{{ ticket_id }}"
+          enrichment_json: "{{ enrichment | to_json }}"
+          enrichment_complete: "true"

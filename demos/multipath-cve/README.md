@@ -1,15 +1,15 @@
 # Multipath CVE Routing Mitigation and Patching
 
-Exact **Learning Day slide 15** stages:
+Learning Day **slide 15** workflow with four Decision Routing exits.
 
 | # | Stage | Nodes |
 |---|--------|--------|
-| 1 | Correlate and Triage | CVE Enrichment (trigger) → **CVE/JSON Triage - Patch Availability and Route Decision** (AI) |
-| 2 | Decision Routing | **CVE Route Decision** |
-| 3 | Mitigation | Approve CVE Compensating Controls → CVE Mitigate → CVE Verify |
-| 3 | AI Driven PR to CI/CD | **Create AI Triage Report** (AI) → Add GitOps Create PR → Wait PR Merge → SCM Sync |
-| 3 | ITSM Enrichment Notification | Add ITSM - Notify / Create Ticket |
-| 4 | Patch/Rebuild Validation | Container Test → Container Test Failed? → Approve Production Patch |
-| 5 | Verification & Audit Trail | Patch and Verify in Production → Close Loop - Update SOAR, Notify, Create Audit Trail |
+| 1 | Correlate and Triage | Trigger → **CVE Enrichment - Correlate Alert** (AAP) → **CVE/JSON Triage** (AI) |
+| 2 | Decision Routing | **CVE Route Decision** → `patch` \| `mitigate` \| `gitops` \| `log` |
+| 3 | Mitigation | Create AI Triage Report → Approve Compensating Controls → Mitigate → Verify |
+| 3 | AI Driven PR to CI/CD | **[AI] SBOM Correlation** → Add GitOps Create PR → Wait PR Merge → SCM Sync |
+| 3 | Log only | **[AI] Log Low Severity CVE** |
+| 4 | Patch/Rebuild Validation | Container Test → Passed? → Approve Production Patch **or** **[AI] Escalate** |
+| 5 | Verification & Audit Trail | Patch and Verify in Production → Close Loop |
 
-AI (LiteMaaS agentic): triage + Create AI Triage Report. Other AAP steps are demo playbooks unless you wire Gitea/OpenFlake/real patching.
+Optional trigger overrides: `patch_available`, `force_route` (`patch`\|`mitigate`\|`gitops`\|`log`).

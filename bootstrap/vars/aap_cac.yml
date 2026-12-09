@@ -1,6 +1,6 @@
 ---
 # Configuration-as-code for Multipath CVE job templates on AAP.
-# AI triage / GitOps report writing are AO agentic nodes (LiteMaaS), not JTs.
+# Route decision + SBOM / escalate / log-only are AO agentic (LiteMaaS).
 
 controller_configuration_async_retries: 60
 controller_configuration_async_delay: 2
@@ -19,6 +19,24 @@ controller_projects:
     update_project: "{{ (multipath_cve_project_scm_url | default('') | length) > 0 }}"
 
 controller_templates:
+  - name: CVE Enrichment - Correlate Alert
+    description: Correlate CVE alert context before AI triage / route decision
+    organization: "{{ security_demo_organization }}"
+    project: "{{ multipath_cve_project_name }}"
+    playbook: demos/multipath-cve/playbooks/cve_enrichment.yml
+    inventory: "{{ security_demo_inventory }}"
+    ask_variables_on_launch: true
+    use_fact_cache: true
+
+  - name: Create AI Triage Report
+    description: Build triage report artifacts used on the mitigation path
+    organization: "{{ security_demo_organization }}"
+    project: "{{ multipath_cve_project_name }}"
+    playbook: demos/multipath-cve/playbooks/create_ai_triage_report.yml
+    inventory: "{{ security_demo_inventory }}"
+    ask_variables_on_launch: true
+    use_fact_cache: true
+
   - name: Container Test - Validate Patch Before Production
     description: Pre-production container/image validation for the proposed patch
     organization: "{{ security_demo_organization }}"
