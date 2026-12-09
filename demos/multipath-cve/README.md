@@ -1,35 +1,15 @@
 # Multipath CVE Routing Mitigation and Patching
 
-Learning Day **slide 15** workflow for Automation Orchestrator.
+Exact **Learning Day slide 15** stages:
 
-## What uses real AI
+| # | Stage | Nodes |
+|---|--------|--------|
+| 1 | Correlate and Triage | CVE Enrichment (trigger) → **CVE/JSON Triage - Patch Availability and Route Decision** (AI) |
+| 2 | Decision Routing | **CVE Route Decision** |
+| 3 | Mitigation | Approve CVE Compensating Controls → CVE Mitigate → CVE Verify |
+| 3 | AI Driven PR to CI/CD | **Create AI Triage Report** (AI) → Add GitOps Create PR → Wait PR Merge → SCM Sync |
+| 3 | ITSM Enrichment Notification | Add ITSM - Notify / Create Ticket |
+| 4 | Patch/Rebuild Validation | Container Test → Container Test Failed? → Approve Production Patch |
+| 5 | Verification & Audit Trail | Patch and Verify in Production → Close Loop - Update SOAR, Notify, Create Audit Trail |
 
-| AO node | Type | Engine |
-|---------|------|--------|
-| **AI Correlate and Triage - Patch Availability** | `agentic` | LiteMaaS (from AO Install) |
-| **AI Driven PR - Write Triage Report for GitOps** | `agentic` | LiteMaaS |
-
-AI decides `route=patch|mitigate` (or honors `patch_available` override), then writes PR/ITSM text.
-
-## Paths
-
-| AI route | What runs |
-|----------|-----------|
-| `patch` | Container test → approve → patch/verify prod |
-| `mitigate` | Approve controls → mitigate → verify |
-
-Parallel after AI triage report: GitOps PR stubs + ITSM stub → converge → close loop.
-
-## Demo run
-
-1. Re-seed workflow (`seed_multipath_cve: true` only).
-2. In AO, open **Multipath CVE Routing Mitigation and Patching**, **Publish** if Draft.
-3. Confirm AI nodes show LiteMaaS model/credential (AO Install must have wired LiteMaaS).
-4. Confirm AAP JT nodes show **APD AAP** integration + valid job templates.
-5. Run twice: leave `patch_available` empty for AI choice, or set `true`/`false` to force a path.
-
-## Still stubs (until you wire services)
-
-- GitOps PR / wait / SCM sync playbooks (fake URLs)
-- ITSM ticket playbook (fake CHG id)
-- Host mitigate/patch markers on inventory hosts
+AI (LiteMaaS agentic): triage + Create AI Triage Report. Other AAP steps are demo playbooks unless you wire Gitea/OpenFlake/real patching.
