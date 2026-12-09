@@ -9,6 +9,7 @@
     severity: "{{ severity | default('high') }}"
     route: "{{ route | default('patch') }}"
     ticket_id: "{{ ticket_id | default('') }}"
+    change_summary: "{{ change_summary | default('') }}"
 
   tasks:
     - name: Allocate demo ticket id when none provided
@@ -21,6 +22,7 @@
           - "ITSM ticket: {{ _ticket_id }}"
           - "CVE: {{ cve_id }} on {{ target_host }}"
           - "Severity: {{ severity }} | Route: {{ route }}"
+          - "AI change summary: {{ change_summary }}"
 
     - name: Publish ITSM artifact
       ansible.builtin.set_stats:
@@ -28,3 +30,4 @@
           ticket_id: "{{ _ticket_id }}"
           itsm_updated: "true"
           cve_id: "{{ cve_id }}"
+          change_summary: "{{ change_summary }}"

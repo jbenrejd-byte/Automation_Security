@@ -1,19 +1,35 @@
 # Multipath CVE Routing Mitigation and Patching
 
-AO workflow + AAP playbooks for the Learning Day vulnerability-response demo.
+Learning Day **slide 15** workflow for Automation Orchestrator.
+
+## What uses real AI
+
+| AO node | Type | Engine |
+|---------|------|--------|
+| **AI Correlate and Triage - Patch Availability** | `agentic` | LiteMaaS (from AO Install) |
+| **AI Driven PR - Write Triage Report for GitOps** | `agentic` | LiteMaaS |
+
+AI decides `route=patch|mitigate` (or honors `patch_available` override), then writes PR/ITSM text.
 
 ## Paths
 
-| Trigger `patch_available` | Route | What runs |
-|---------------------------|-------|-----------|
-| `true` | `patch` | Container test → approve → patch/verify prod → close loop |
-| `false` | `mitigate` | Approve controls → mitigate → verify → close loop |
+| AI route | What runs |
+|----------|-----------|
+| `patch` | Container test → approve → patch/verify prod |
+| `mitigate` | Approve controls → mitigate → verify |
 
-Parallel from triage: AI triage report → GitOps PR → wait/deploy → SCM sync, and ITSM ticket enrich. All converge before close loop.
+Parallel after AI triage report: GitOps PR stubs + ITSM stub → converge → close loop.
 
-## Files
+## Demo run
 
-- `ao/multipath-cve-routing.json` — Automation Orchestrator export (schema 2.0)
-- `playbooks/*.yml` — job templates referenced by the workflow
+1. Re-seed workflow (`seed_multipath_cve: true` only).
+2. In AO, open **Multipath CVE Routing Mitigation and Patching**, **Publish** if Draft.
+3. Confirm AI nodes show LiteMaaS model/credential (AO Install must have wired LiteMaaS).
+4. Confirm AAP JT nodes show **APD AAP** integration + valid job templates.
+5. Run twice: leave `patch_available` empty for AI choice, or set `true`/`false` to force a path.
 
-Playbooks are demo stubs that publish AO `set_stats` artifacts. Replace markers with real controls/patching/ITSM as needed.
+## Still stubs (until you wire services)
+
+- GitOps PR / wait / SCM sync playbooks (fake URLs)
+- ITSM ticket playbook (fake CHG id)
+- Host mitigate/patch markers on inventory hosts

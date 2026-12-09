@@ -39,4 +39,18 @@ security_demo_stages:
 
 ## After bootstrap
 
-Open Automation Orchestrator and run **Multipath CVE Routing Mitigation and Patching** with `patch_available=true|false`.
+Open Automation Orchestrator → **Multipath CVE Routing Mitigation and Patching** (Publish if Draft).
+
+- **Real AI:** agentic triage + GitOps report nodes (LiteMaaS from AO Install)
+- Leave `patch_available` empty for AI to choose, or set `true`/`false` to force a path
+- Approve human gates on patch / mitigate paths
+
+Re-seed only (after AO is up):
+
+```yaml
+security_demo_stages:
+  provision_cloud_stack: false
+  install_ao: false
+  seed_multipath_cve: true
+aap_validate_certs: false
+```

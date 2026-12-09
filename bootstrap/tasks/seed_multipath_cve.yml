@@ -179,11 +179,92 @@
       Automation Platform (or re-run AO Install so it wires 'APD AAP').
       Then re-seed with seed_multipath_cve only.
 
-- name: Show AO AAP wiring used for Multipath CVE
+- name: Resolve AO LiteMaaS / LLM Provider credential id
+  ansible.builtin.set_fact:
+    ao_llm_credential_id: >-
+      {{
+        (
+          ao_credentials.json.resources
+          | default(ao_credentials.json.results | default([]))
+          | selectattr('name', 'defined')
+          | selectattr('name', 'search', 'LiteMaaS|LLM|APD Lite')
+          | map(attribute='id')
+          | first
+          | default('', true)
+        )
+      }}
+
+- name: Resolve AO LLM provider integration id
+  ansible.builtin.set_fact:
+    ao_llm_integration_id: >-
+      {{
+        (
+          ao_integrations.json.resources
+          | default(ao_integrations.json.results | default([]))
+          | selectattr('integration_type', 'defined')
+          | selectattr('integration_type', 'search', 'llm')
+          | map(attribute='id')
+          | first
+          | default(
+              (
+                ao_integrations.json.resources
+                | default(ao_integrations.json.results | default([]))
+                | selectattr('name', 'defined')
+                | selectattr('name', 'search', 'LiteMaaS|LLM')
+                | map(attribute='id')
+                | first
+                | default('', true)
+              ),
+              true
+            )
+        )
+      }}
+
+- name: List AO LLM models when LLM integration exists
+  when: (ao_llm_integration_id | default('') | length) > 0
+  ansible.builtin.uri:
+    url: "{{ ao_api_url }}/integrations/{{ ao_llm_integration_id }}/models?limit=100"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ ao_api_token }}"
+    validate_certs: false
+    return_content: true
+  register: ao_llm_models
+  failed_when: false
+
+- name: Select AO LLM model id
+  ansible.builtin.set_fact:
+    ao_llm_model_id: >-
+      {{
+        (
+          ao_llm_models.json.resources
+          | default(ao_llm_models.json.results | default([]))
+          | map(attribute='id')
+          | first
+          | default('', true)
+        )
+        if (ao_llm_integration_id | default('') | length) > 0
+        else ''
+      }}
+
+- name: Warn when LiteMaaS / LLM is missing for agentic triage
+  when: (ao_llm_model_id | default('') | length) == 0 or (ao_llm_credential_id | default('') | length) == 0
   ansible.builtin.debug:
     msg: >-
-      Injecting AAP credential_id={{ ao_aap_credential_id | default('(none)') }}
-      integration_id={{ ao_aap_integration_id }} into aap_job_template nodes.
+      LiteMaaS model/credential not found in AO
+      (model_id={{ ao_llm_model_id | default('(none)') }},
+      credential_id={{ ao_llm_credential_id | default('(none)') }}).
+      Agentic triage nodes need the LiteMaaS wiring from AO Install.
+      Attach LiteMaaS on the AO Install JT and re-run Install, or set
+      model/credential on the AI nodes in the AO UI after seed.
+
+- name: Show AO wiring used for Multipath CVE
+  ansible.builtin.debug:
+    msg: >-
+      AAP integration={{ ao_aap_integration_id }},
+      AAP credential={{ ao_aap_credential_id | default('(none)') }},
+      LLM model={{ ao_llm_model_id | default('(none)') }},
+      LLM credential={{ ao_llm_credential_id | default('(none)') }}
 
 - name: Read Multipath CVE workflow definition
   ansible.builtin.set_fact:
@@ -214,10 +295,32 @@
         if __node_in.type == 'aap_job_template'
         else {}
       }}
+    __agentic_overrides: >-
+      {{
+        (
+          {
+            'tool_selection_strategy': 'NONE',
+            'tool_selections': [],
+            'integration_connections': []
+          }
+          | combine(
+              {'llm_model_id': ao_llm_model_id}
+              if (ao_llm_model_id | default('') | length) > 0
+              else {}
+            )
+          | combine(
+              {'credential_id': ao_llm_credential_id}
+              if (ao_llm_credential_id | default('') | length) > 0
+              else {}
+            )
+        )
+        if __node_in.type == 'agentic'
+        else {}
+      }}
     __node_out: >-
       {{
         __node_in | combine({
-          'parameters': __node_params | combine(__jt_overrides)
+          'parameters': __node_params | combine(__jt_overrides) | combine(__agentic_overrides)
         })
       }}
 

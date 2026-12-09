@@ -1,6 +1,6 @@
 ---
 # Configuration-as-code for Multipath CVE job templates on AAP.
-# Applied by infra.aap_configuration.dispatch during seed_multipath_cve.
+# AI triage / GitOps report writing are AO agentic nodes (LiteMaaS), not JTs.
 
 controller_configuration_async_retries: 60
 controller_configuration_async_delay: 2
@@ -19,15 +19,6 @@ controller_projects:
     update_project: "{{ (multipath_cve_project_scm_url | default('') | length) > 0 }}"
 
 controller_templates:
-  - name: CVE JSON Triage - Patch Availability and Route Decision
-    description: Correlate CVE payload and decide patch vs mitigate route
-    organization: "{{ security_demo_organization }}"
-    project: "{{ multipath_cve_project_name }}"
-    playbook: demos/multipath-cve/playbooks/cve_json_triage.yml
-    inventory: "{{ security_demo_inventory }}"
-    ask_variables_on_launch: true
-    use_fact_cache: true
-
   - name: Container Test - Validate Patch Before Production
     description: Pre-production container/image validation for the proposed patch
     organization: "{{ security_demo_organization }}"
@@ -61,17 +52,8 @@ controller_templates:
     ask_limit_on_launch: true
     use_fact_cache: true
 
-  - name: Create AI Triage Report
-    description: Produce an AI-assisted triage report for GitOps / auditors
-    organization: "{{ security_demo_organization }}"
-    project: "{{ multipath_cve_project_name }}"
-    playbook: demos/multipath-cve/playbooks/create_ai_triage_report.yml
-    inventory: "{{ security_demo_inventory }}"
-    ask_variables_on_launch: true
-    use_fact_cache: true
-
   - name: Add GitOps - Create PR
-    description: Open a GitOps PR for the remediation change
+    description: Open a GitOps PR for the remediation change (demo stub unless Gitea wired)
     organization: "{{ security_demo_organization }}"
     project: "{{ multipath_cve_project_name }}"
     playbook: demos/multipath-cve/playbooks/gitops_create_pr.yml
@@ -98,7 +80,7 @@ controller_templates:
     use_fact_cache: true
 
   - name: Add ITSM - Notify Create Ticket
-    description: Enrich ITSM with CVE context and create/update ticket
+    description: Enrich ITSM with CVE context (demo stub unless OpenFlake wired)
     organization: "{{ security_demo_organization }}"
     project: "{{ multipath_cve_project_name }}"
     playbook: demos/multipath-cve/playbooks/itsm_notify.yml

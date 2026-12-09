@@ -7,6 +7,7 @@
     cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
     target_host: "{{ target_host | default('aws-rhel9') }}"
     triage_report: "{{ triage_report | default('') }}"
+    pr_title: "{{ pr_title | default('fix: ' ~ cve_id) }}"
     gitops_repo: "{{ gitops_repo | default('org/security-gitops') }}"
 
   tasks:
@@ -18,14 +19,16 @@
     - name: Show simulated PR
       ansible.builtin.debug:
         msg:
+          - "Title: {{ pr_title }}"
           - "Would open PR against {{ gitops_repo }}"
           - "Branch: {{ pr_branch }}"
           - "URL: {{ pr_url }}"
-          - "Body includes triage report ({{ triage_report | length }} chars)"
+          - "Body includes AI PR content ({{ triage_report | length }} chars)"
 
     - name: Publish PR artifact
       ansible.builtin.set_stats:
         data:
           pr_url: "{{ pr_url }}"
           pr_branch: "{{ pr_branch }}"
+          pr_title: "{{ pr_title }}"
           cve_id: "{{ cve_id }}"
