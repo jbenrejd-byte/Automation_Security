@@ -34,6 +34,14 @@ lightwell_clone_url: "{{ lightwell_clone_url | default('') }}"
 itsm_webhook_url: "{{ itsm_webhook_url | default('') }}"
 openflake_url: "{{ openflake_url | default('') }}"
 
+# Dependency-Track auth: API keys use X-Api-Key; JWTs use Bearer
+tpa_auth_headers: >-
+  {{
+    {'Authorization': 'Bearer ' ~ tpa_token}
+    if (tpa_token | default('') | regex_search('^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.'))
+    else {'X-Api-Key': tpa_token | default('')}
+  }}
+
 gitops_artifact_dir: /tmp/security-demo/gitops
 itsm_artifact_dir: /tmp/security-demo/itsm
 audit_artifact_dir: /tmp/security-demo/audit

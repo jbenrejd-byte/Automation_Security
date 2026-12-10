@@ -1,0 +1,28 @@
+---
+# Grant Dependency-Track team permissions required by Multipath CVE playbooks.
+# Expects: tpa_url, _dt_bearer (or _dt_bearer_d), and _dt_team_obj / _dt_team_d with .uuid
+
+- name: Resolve DT team uuid and bearer for permission grants
+  ansible.builtin.set_fact:
+    _dt_perm_team_uuid: "{{ _dt_team_obj.uuid | default(_dt_team_d.uuid | default('')) }}"
+    _dt_perm_bearer: "{{ _dt_bearer | default(_dt_bearer_d | default('')) }}"
+
+- name: Grant portfolio/BOM permissions to Multipath CVE team
+  when: (_dt_perm_team_uuid | length) > 0 and (_dt_perm_bearer | length) > 0
+  ansible.builtin.uri:
+    url: "{{ tpa_url }}/api/v1/permission/{{ item }}/team/{{ _dt_perm_team_uuid }}"
+    method: POST
+    validate_certs: false
+    headers:
+      Authorization: "Bearer {{ _dt_perm_bearer }}"
+    status_code: [200, 201, 304, 409]
+  loop:
+    - VIEW_PORTFOLIO
+    - VIEW_VULNERABILITY
+    - BOM_UPLOAD
+    - PROJECT_CREATION_UPLOAD
+    - PORTFOLIO_MANAGEMENT
+    - VIEW_POLICY_VIOLATION
+    - VULNERABILITY_ANALYSIS
+    - VIEW_BADGES
+  failed_when: false

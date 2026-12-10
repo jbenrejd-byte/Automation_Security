@@ -329,6 +329,9 @@
         )
       }}
 
+- name: Grant DT team permissions before issuing API key
+  ansible.builtin.include_tasks: _dt_grant_permissions.yml
+
 - name: Create API key for Multipath CVE team
   when: _dt_team_obj.uuid is defined
   ansible.builtin.uri:
@@ -349,6 +352,9 @@
   when: tpa_token is not defined and (_dt_team_obj.apiKeys | default([]) | length) > 0
   ansible.builtin.set_fact:
     tpa_token: "{{ _dt_team_obj.apiKeys[0].key }}"
+
+- name: Re-grant permissions on existing team/key (fixes 403 from earlier seeds)
+  ansible.builtin.include_tasks: _dt_grant_permissions.yml
 
 - name: Require TPA API token
   ansible.builtin.assert:

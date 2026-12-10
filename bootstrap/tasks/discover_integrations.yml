@@ -300,6 +300,9 @@
             )
           }}
 
+    - name: Grant DT team permissions before issuing API key
+      ansible.builtin.include_tasks: _dt_grant_permissions.yml
+
     - name: Create DT API key
       when: _dt_team_d.uuid is defined
       ansible.builtin.uri:
@@ -323,6 +326,9 @@
         - (_dt_team_d.apiKeys | default([]) | length) > 0
       ansible.builtin.set_fact:
         tpa_token: "{{ _dt_team_d.apiKeys[0].key }}"
+
+    - name: Re-grant DT permissions (fixes 403 from earlier seeds)
+      ansible.builtin.include_tasks: _dt_grant_permissions.yml
 
 - name: Warn when TPA/Dependency-Track is still missing
   when: (tpa_url | default('') | length) == 0 or (tpa_token | default('') | length) == 0

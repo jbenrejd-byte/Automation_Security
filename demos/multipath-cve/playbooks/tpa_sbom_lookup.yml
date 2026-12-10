@@ -26,19 +26,33 @@
         url: "{{ tpa_url }}/api/v1/project?limit=100"
         method: GET
         validate_certs: false
-        headers:
-          X-Api-Key: "{{ tpa_token }}"
+        headers: "{{ tpa_auth_headers }}"
         return_content: true
-        status_code: [200]
+        status_code: [200, 403]
       register: _projects
+
+    - name: Fail clearly when Dependency-Track API key lacks permissions
+      when: _projects.status | default(0) == 403
+      ansible.builtin.fail:
+        msg: >-
+          Dependency-Track returned 403 listing projects. The API key team
+          needs VIEW_PORTFOLIO (and related) permissions. Re-run bootstrap
+          with discover_integrations=true and seed_multipath_cve=true
+          (OpenShift credential attached) to grant permissions and refresh
+          tpa_token on the job template.
+
+    - name: Require successful project list
+      ansible.builtin.assert:
+        that:
+          - _projects.status | default(0) == 200
+        fail_msg: "Dependency-Track project list failed status={{ _projects.status | default('n/a') }}"
 
     - name: Query vulnerability findings for CVE across projects
       ansible.builtin.uri:
         url: "{{ tpa_url }}/api/v1/vulnerability/source/NVD/{{ cve_id }}"
         method: GET
         validate_certs: false
-        headers:
-          X-Api-Key: "{{ tpa_token }}"
+        headers: "{{ tpa_auth_headers }}"
         status_code: [200, 404]
       register: _vuln_direct
       failed_when: false
@@ -53,8 +67,7 @@
         url: "{{ tpa_url }}/api/v1/component/project/{{ item.uuid }}?limit=200"
         method: GET
         validate_certs: false
-        headers:
-          X-Api-Key: "{{ tpa_token }}"
+        headers: "{{ tpa_auth_headers }}"
         status_code: [200]
       loop: "{{ _project_list }}"
       loop_control:
