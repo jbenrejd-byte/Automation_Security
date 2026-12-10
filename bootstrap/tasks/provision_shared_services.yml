@@ -108,8 +108,71 @@
 - name: Launch Deploy Shared Services when available
   when: _shared_wf | length > 0
   block:
-    # APD Shared Services WJT often has survey defaults and ask_variables_on_launch=false.
-    # Passing create_vm_* then returns HTTP 400 "Variables ... are not allowed on launch".
+    # Survey may require create_vm_aws_region, but ask_variables_on_launch=false rejects
+    # any non-survey keys (e.g. create_vm_aws_owner_tag). GET /launch/ first and send
+    # only variables_needed_to_start / survey variables.
+    - name: Read Shared Services launch requirements
+      ansible.builtin.uri:
+        url: "{{ aap_hostname }}/api/controller/v2/workflow_job_templates/{{ _shared_wf.id }}/launch/"
+        method: GET
+        validate_certs: "{{ aap_validate_certs | default(false) }}"
+        url_username: "{{ _aap_uri_user }}"
+        url_password: "{{ _aap_uri_pass }}"
+        force_basic_auth: "{{ _aap_uri_basic }}"
+        headers: "{{ _aap_uri_headers }}"
+        return_content: true
+      register: _shared_launch_opts
+
+    - name: Build Shared Services survey extra_vars from known defaults
+      ansible.builtin.set_fact:
+        _shared_candidate_vars:
+          create_vm_aws_region: "{{ create_vm_aws_region }}"
+          create_vm_aws_owner_tag: "{{ create_vm_aws_owner_tag }}"
+          create_vm_vm_environment: "{{ vm_environment | default('Prod') }}"
+          vm_environment: "{{ vm_environment | default('Prod') }}"
+        _shared_needed: "{{ _shared_launch_opts.json.variables_needed_to_start | default([]) }}"
+        _shared_survey_vars: >-
+          {{
+            (
+              _shared_launch_opts.json.survey_spec.variables
+              | default([])
+              | map(attribute='variable')
+              | list
+            )
+            if (_shared_launch_opts.json.survey_spec is defined)
+            else []
+          }}
+
+    - name: Select only allowed Shared Services launch variables
+      ansible.builtin.set_fact:
+        _shared_extra_vars: >-
+          {{
+            dict(
+              _shared_candidate_vars
+              | dict2items
+              | selectattr('key', 'in', (_shared_needed + _shared_survey_vars) | unique)
+              | list
+              | map(attribute='key')
+              | zip(
+                  _shared_candidate_vars
+                  | dict2items
+                  | selectattr('key', 'in', (_shared_needed + _shared_survey_vars) | unique)
+                  | map(attribute='value')
+                  | list
+                )
+              | list
+            )
+            if ((_shared_needed | length) > 0 or (_shared_survey_vars | length) > 0)
+            else {'create_vm_aws_region': create_vm_aws_region}
+          }}
+
+    - name: Show Shared Services launch payload
+      ansible.builtin.debug:
+        msg:
+          - "needed={{ _shared_needed }}"
+          - "survey_vars={{ _shared_survey_vars }}"
+          - "sending={{ _shared_extra_vars }}"
+
     - name: Launch Infrastructure AWS Deploy Shared Services
       ansible.builtin.uri:
         url: "{{ aap_hostname }}/api/controller/v2/workflow_job_templates/{{ _shared_wf.id }}/launch/"
@@ -120,7 +183,8 @@
         force_basic_auth: "{{ _aap_uri_basic }}"
         headers: "{{ _aap_uri_headers | combine({'Content-Type': 'application/json'}) }}"
         body_format: json
-        body: {}
+        body:
+          extra_vars: "{{ _shared_extra_vars }}"
         status_code: [200, 201]
       register: _shared_launch
 
