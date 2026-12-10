@@ -123,48 +123,42 @@
         return_content: true
       register: _shared_launch_opts
 
-    - name: Build Shared Services survey extra_vars from known defaults
+    - name: Normalize Shared Services required/survey variable names
       ansible.builtin.set_fact:
-        _shared_candidate_vars:
-          create_vm_aws_region: "{{ create_vm_aws_region }}"
-          create_vm_aws_owner_tag: "{{ create_vm_aws_owner_tag }}"
-          create_vm_vm_environment: "{{ vm_environment | default('Prod') }}"
-          vm_environment: "{{ vm_environment | default('Prod') }}"
         _shared_needed: "{{ _shared_launch_opts.json.variables_needed_to_start | default([]) }}"
-        _shared_survey_vars: >-
-          {{
-            (
-              _shared_launch_opts.json.survey_spec.variables
-              | default([])
-              | map(attribute='variable')
-              | list
-            )
-            if (_shared_launch_opts.json.survey_spec is defined)
-            else []
-          }}
+        _shared_survey_vars: "{{ _shared_launch_opts.json.survey_spec.variables | default([]) | map(attribute='variable') | list }}"
+        _shared_allowed: []
+        _shared_extra_vars: {}
 
-    - name: Select only allowed Shared Services launch variables
+    - name: Union needed + survey variable names
       ansible.builtin.set_fact:
-        _shared_extra_vars: >-
-          {{
-            dict(
-              _shared_candidate_vars
-              | dict2items
-              | selectattr('key', 'in', (_shared_needed + _shared_survey_vars) | unique)
-              | list
-              | map(attribute='key')
-              | zip(
-                  _shared_candidate_vars
-                  | dict2items
-                  | selectattr('key', 'in', (_shared_needed + _shared_survey_vars) | unique)
-                  | map(attribute='value')
-                  | list
-                )
-              | list
-            )
-            if ((_shared_needed | length) > 0 or (_shared_survey_vars | length) > 0)
-            else {'create_vm_aws_region': create_vm_aws_region}
-          }}
+        _shared_allowed: "{{ (_shared_needed + _shared_survey_vars) | unique | list }}"
+
+    - name: Default allowed list to create_vm_aws_region when API returned none
+      when: (_shared_allowed | length) == 0
+      ansible.builtin.set_fact:
+        _shared_allowed:
+          - create_vm_aws_region
+
+    - name: Add create_vm_aws_region when allowed
+      when: "'create_vm_aws_region' in _shared_allowed"
+      ansible.builtin.set_fact:
+        _shared_extra_vars: "{{ _shared_extra_vars | combine({'create_vm_aws_region': create_vm_aws_region}) }}"
+
+    - name: Add create_vm_aws_owner_tag when allowed
+      when: "'create_vm_aws_owner_tag' in _shared_allowed"
+      ansible.builtin.set_fact:
+        _shared_extra_vars: "{{ _shared_extra_vars | combine({'create_vm_aws_owner_tag': create_vm_aws_owner_tag}) }}"
+
+    - name: Add create_vm_vm_environment when allowed
+      when: "'create_vm_vm_environment' in _shared_allowed"
+      ansible.builtin.set_fact:
+        _shared_extra_vars: "{{ _shared_extra_vars | combine({'create_vm_vm_environment': vm_environment | default('Prod')}) }}"
+
+    - name: Add vm_environment when allowed
+      when: "'vm_environment' in _shared_allowed"
+      ansible.builtin.set_fact:
+        _shared_extra_vars: "{{ _shared_extra_vars | combine({'vm_environment': vm_environment | default('Prod')}) }}"
 
     - name: Show Shared Services launch payload
       ansible.builtin.debug:
