@@ -1,0 +1,83 @@
+---
+# CVE Correlation - TPA SBOM Lookup
+# Queries TPA when configured; otherwise correlates against demo CycloneDX inventory + live host packages.
+- name: CVE Correlation - TPA SBOM Lookup
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../vars/cve_remediation.yml
+  vars:
+    cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
+    target_host: "{{ target_host | default('aws-rhel9') }}"
+    severity: "{{ severity | default('critical') }}"
+
+  tasks:
+    - name: Load demo SBOM inventory fixture
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/../fixtures/sample_sbom_inventory.json"
+      register: _sbom_fixture
+
+    - name: Parse demo SBOM inventory
+      ansible.builtin.set_fact:
+        _inventory: "{{ _sbom_fixture.content | b64decode | from_json }}"
+
+    - name: Correlate CVE against demo SBOM assets
+      ansible.builtin.set_fact:
+        _matches: "{{ _inventory.assets | selectattr('cves', 'contains', cve_id) | list }}"
+
+    - name: Query TPA advisory/SBOM API when configured
+      when: (tpa_url | default('') | length) > 0 and (tpa_token | default('') | length) > 0
+      ansible.builtin.uri:
+        url: "{{ tpa_url }}/api/v2/vulnerability/{{ cve_id }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ tpa_token }}"
+          Accept: application/json
+        validate_certs: false
+        status_code: [200, 404]
+      register: _tpa
+      failed_when: false
+
+    - name: Merge TPA hits when present
+      when: _tpa.status | default(0) == 200
+      ansible.builtin.set_fact:
+        tpa_mode: live
+        tpa_raw: "{{ _tpa.json }}"
+
+    - name: Default to fixture correlation mode
+      when: tpa_mode is not defined
+      ansible.builtin.set_fact:
+        tpa_mode: fixture
+
+    - name: Build affected asset lists
+      ansible.builtin.set_fact:
+        affected_hosts: "{{ _matches | selectattr('asset_type', 'equalto', 'host') | map(attribute='name') | list }}"
+        affected_images: "{{ _matches | selectattr('asset_type', 'equalto', 'container_image') | map(attribute='name') | list }}"
+        affected_repos: "{{ _matches | selectattr('asset_type', 'equalto', 'repository') | map(attribute='name') | list }}"
+        mapped_package: "{{ cve_package_map[cve_id] | default(cve_pypi_map[cve_id].package | default('openssl')) }}"
+
+    - name: Prefer trigger target_host when not already in affected hosts
+      ansible.builtin.set_fact:
+        affected_hosts: "{{ ([target_host] + affected_hosts) | unique }}"
+
+    - name: Show TPA/SBOM correlation result
+      ansible.builtin.debug:
+        msg:
+          - "mode={{ tpa_mode }}"
+          - "cve={{ cve_id }} package={{ mapped_package }}"
+          - "hosts={{ affected_hosts }}"
+          - "images={{ affected_images }}"
+          - "repos={{ affected_repos }}"
+
+    - name: Publish correlation artifacts for AO
+      ansible.builtin.set_stats:
+        data:
+          cve_id: "{{ cve_id }}"
+          tpa_mode: "{{ tpa_mode }}"
+          mapped_package: "{{ mapped_package }}"
+          affected_hosts: "{{ affected_hosts | join(',') }}"
+          affected_images: "{{ affected_images | join(',') }}"
+          affected_repos: "{{ affected_repos | join(',') }}"
+          correlation_complete: "true"
+          severity: "{{ severity }}"

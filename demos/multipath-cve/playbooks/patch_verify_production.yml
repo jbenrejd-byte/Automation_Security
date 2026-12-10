@@ -1,8 +1,9 @@
 ---
-- name: Patch and Verify in Production
+- name: Patch and Verify - Production
   hosts: "{{ target_host | default('aws-rhel9') }}"
   gather_facts: true
   become: true
+  serial: 1
   vars_files:
     - ../vars/cve_remediation.yml
   vars:
@@ -20,7 +21,7 @@
         _before: "{{ ansible_facts.packages[_pkg][0].version ~ '-' ~ ansible_facts.packages[_pkg][0].release
           if _pkg in ansible_facts.packages else 'not-installed' }}"
 
-    - name: Apply latest package from subscribed repos
+    - name: Apply latest package from subscribed repos (production rolling)
       ansible.builtin.dnf:
         name: "{{ _pkg }}"
         state: latest
@@ -35,6 +36,13 @@
       ansible.builtin.set_fact:
         _after: "{{ ansible_facts.packages[_pkg][0].version ~ '-' ~ ansible_facts.packages[_pkg][0].release
           if _pkg in ansible_facts.packages else 'not-installed' }}"
+
+    - name: Query updateinfo for CVE after patch
+      ansible.builtin.command:
+        cmd: "dnf -q updateinfo info {{ cve_id }}"
+      register: _updateinfo
+      changed_when: false
+      failed_when: false
 
     - name: Ensure evidence directory exists
       ansible.builtin.file:
@@ -53,15 +61,16 @@
           version_before={{ _before }}
           version_after={{ _after }}
           dnf_changed={{ _dnf_patch.changed }}
+          updateinfo_rc={{ _updateinfo.rc }}
           applied_at={{ ansible_date_time.iso8601 }}
 
     - name: Post-check — package must be installed
       ansible.builtin.assert:
         that:
           - _pkg in ansible_facts.packages
-        fail_msg: "Package {{ _pkg }} not installed after patch attempt for {{ cve_id }}"
+        fail_msg: "Package {{ _pkg }} not installed after patch for {{ cve_id }}"
 
-    - name: Basic host health — sshd still running
+    - name: Health check — sshd still active
       ansible.builtin.command:
         cmd: systemctl is-active sshd
       register: _sshd

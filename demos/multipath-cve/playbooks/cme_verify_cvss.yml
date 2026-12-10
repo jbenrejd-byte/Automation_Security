@@ -1,0 +1,79 @@
+---
+- name: CME Verify - CVSS Attenuation Before vs After
+  hosts: "{{ target_host | default('aws-rhel9') }}"
+  gather_facts: true
+  become: true
+  vars_files:
+    - ../vars/cve_remediation.yml
+  vars:
+    cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
+    mitigation_block_port: "{{ mitigation_block_port | default(2323) }}"
+    mitigation_marker: "{{ mitigation_profile.evidence_dir }}/mitigations/{{ cve_id }}.applied"
+    _rich_rule: 'rule family="ipv4" port port="{{ mitigation_block_port }}" protocol="tcp" reject'
+    cvss_before: "{{ cvss_before | default(mitigation_profile.cvss_before) }}"
+    cvss_after: "{{ mitigation_profile.cvss_after_mitigated }}"
+
+  tasks:
+    - name: Check CME evidence file
+      ansible.builtin.stat:
+        path: "{{ mitigation_marker }}"
+      register: _mitigation_stat
+
+    - name: Fail when CME evidence is missing
+      when: not _mitigation_stat.stat.exists
+      ansible.builtin.fail:
+        msg: "CME evidence missing on {{ inventory_hostname }} for {{ cve_id }}"
+
+    - name: List active firewalld rich rules
+      ansible.builtin.command:
+        cmd: firewall-cmd --list-rich-rules
+      register: _fw_rules
+      changed_when: false
+
+    - name: Confirm CME rich rule is active
+      ansible.builtin.assert:
+        that:
+          - _rich_rule in (_fw_rules.stdout_lines | default([]))
+            or (_fw_rules.stdout | default('') is search(mitigation_block_port | string))
+        fail_msg: "CME firewalld control not found on {{ inventory_hostname }}"
+
+    - name: Verify CME sysctl values
+      ansible.builtin.command:
+        cmd: "sysctl -n {{ item.key }}"
+      register: _sysctl_check
+      changed_when: false
+      failed_when: _sysctl_check.stdout | trim != (item.value | string)
+      loop: "{{ mitigation_profile.sysctl | dict2items }}"
+
+    - name: Compute CVSS attenuation
+      ansible.builtin.set_fact:
+        attenuation:
+          cvss_before: "{{ cvss_before | float }}"
+          cvss_after: "{{ cvss_after | float }}"
+          delta: "{{ (cvss_before | float) - (cvss_after | float) }}"
+          control_verified: true
+          verified_at: "{{ ansible_date_time.iso8601 }}"
+
+    - name: Show before vs after attenuation
+      ansible.builtin.debug:
+        var: attenuation
+
+    - name: Append after metrics to CME evidence
+      ansible.builtin.lineinfile:
+        path: "{{ mitigation_marker }}"
+        line: "{{ item }}"
+      loop:
+        - "cvss_after={{ cvss_after }}"
+        - "attenuation_delta={{ (cvss_before | float) - (cvss_after | float) }}"
+        - "verified_at={{ ansible_date_time.iso8601 }}"
+
+    - name: Publish CME verification artifact
+      ansible.builtin.set_stats:
+        data:
+          mitigation_verified: "true"
+          cme_verified: "true"
+          cve_id: "{{ cve_id }}"
+          cvss_before: "{{ cvss_before | string }}"
+          cvss_after: "{{ cvss_after | string }}"
+          cvss_delta: "{{ ((cvss_before | float) - (cvss_after | float)) | string }}"
+          verified_hosts: "{{ ansible_play_hosts | join(',') }}"

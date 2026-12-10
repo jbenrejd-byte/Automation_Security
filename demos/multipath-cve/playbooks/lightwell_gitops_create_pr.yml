@@ -1,0 +1,179 @@
+---
+# App GitOps - Create PR (Lightwell PyPI Fix)
+# Clones Lightwell (or uses fixture), bumps requirements.txt, opens Gitea PR when configured.
+- name: App GitOps - Create PR (Lightwell PyPI Fix)
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../vars/cve_remediation.yml
+  vars:
+    cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
+    target_host: "{{ target_host | default('aws-rhel9') }}"
+    repos_affected: "{{ repos_affected | default('lightwell/lightwell') }}"
+    pr_title: "{{ pr_title | default('fix(deps): remediate ' ~ cve_id) }}"
+    triage_report: "{{ triage_report | default('') }}"
+    _pypi: "{{ cve_pypi_map[cve_id] | default({'package': 'urllib3', 'fixed_version': '2.2.2'}) }}"
+    _slug: "{{ cve_id | lower | regex_replace('[^a-z0-9]+', '-') }}"
+    _branch: "fix/{{ cve_id | lower | regex_replace('[^a-z0-9-]+', '-') }}"
+    _workdir: "{{ gitops_artifact_dir }}/{{ _slug }}/lightwell"
+
+  tasks:
+    - name: Ensure GitOps work directory exists
+      ansible.builtin.file:
+        path: "{{ _workdir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Clone Lightwell repo when clone URL is configured
+      when: (lightwell_clone_url | default('') | length) > 0
+      ansible.builtin.git:
+        repo: "{{ lightwell_clone_url }}"
+        dest: "{{ _workdir }}"
+        version: main
+        force: true
+      register: _clone
+      failed_when: false
+
+    - name: Seed from fixture requirements when clone unavailable
+      when: _clone is skipped or (_clone.failed | default(false))
+      block:
+        - name: Copy fixture Lightwell requirements
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../fixtures/lightwell/requirements.txt"
+            dest: "{{ _workdir }}/requirements.txt"
+            mode: "0644"
+
+        - name: Write README for local change-set
+          ansible.builtin.copy:
+            dest: "{{ _workdir }}/README.md"
+            mode: "0644"
+            content: |
+              # Lightwell (demo checkout)
+              Local GitOps change-set for {{ cve_id }}.
+
+    - name: Read current requirements.txt
+      ansible.builtin.slurp:
+        src: "{{ _workdir }}/requirements.txt"
+      register: _req
+
+    - name: Bump vulnerable PyPI package to fixed version
+      ansible.builtin.set_fact:
+        _req_new: >-
+          {{
+            (_req.content | b64decode).splitlines()
+            | map('regex_replace',
+                  '^' ~ _pypi.package ~ '==.*$',
+                  _pypi.package ~ '==' ~ _pypi.fixed_version)
+            | list
+            | join('\n')
+          }}{{ '\n' }}
+
+    - name: Write updated requirements.txt
+      ansible.builtin.copy:
+        dest: "{{ _workdir }}/requirements.txt"
+        mode: "0644"
+        content: "{{ _req_new }}"
+
+    - name: Write PR body
+      ansible.builtin.copy:
+        dest: "{{ gitops_artifact_dir }}/{{ _slug }}/PR_BODY.md"
+        mode: "0644"
+        content: |
+          ## {{ pr_title }}
+
+          Remediate **{{ cve_id }}** in Lightwell by bumping
+          `{{ _pypi.package }}` → `{{ _pypi.fixed_version }}`.
+
+          Affected repos: {{ repos_affected }}
+          Target host context: {{ target_host }}
+
+          {{ triage_report }}
+
+    - name: Default PR URL to local artifact
+      ansible.builtin.set_fact:
+        pr_url: "file://{{ gitops_artifact_dir }}/{{ _slug }}/PR_BODY.md"
+        pr_number: "0"
+        pr_mode: local_changeset
+
+    - name: Create Gitea Pull Request when API is configured
+      when:
+        - (gitea_url | default('') | length) > 0
+        - (gitea_token | default('') | length) > 0
+      block:
+        - name: Push branch via git when clone succeeded
+          when: _clone is not skipped and not (_clone.failed | default(false))
+          ansible.builtin.shell: |
+            set -euo pipefail
+            cd "{{ _workdir }}"
+            git checkout -B "{{ _branch }}"
+            git add requirements.txt
+            git -c user.email="security-demo@example.com" -c user.name="Security Demo" \
+              commit -m "{{ pr_title }}" || true
+            git push -u origin "{{ _branch }}" -f
+          args:
+            executable: /bin/bash
+          register: _push
+          failed_when: false
+
+        - name: Open PR on Gitea
+          ansible.builtin.uri:
+            url: "{{ gitea_url }}/api/v1/repos/{{ gitea_owner }}/{{ gitea_repo }}/pulls"
+            method: POST
+            headers:
+              Authorization: "token {{ gitea_token }}"
+              Content-Type: application/json
+            body_format: json
+            body:
+              title: "{{ pr_title }}"
+              head: "{{ _branch }}"
+              base: "main"
+              body: "{{ lookup('file', gitops_artifact_dir ~ '/' ~ _slug ~ '/PR_BODY.md') }}"
+            status_code: [201, 409, 422]
+            validate_certs: false
+          register: _gitea_pr
+          failed_when: false
+
+        - name: Capture Gitea PR URL
+          when: _gitea_pr.status | default(0) == 201
+          ansible.builtin.set_fact:
+            pr_url: "{{ _gitea_pr.json.html_url | default(_gitea_pr.json.url) }}"
+            pr_number: "{{ _gitea_pr.json.number | default('0') | string }}"
+            pr_mode: gitea_api
+
+    - name: Mark changeset ready for wait script
+      ansible.builtin.copy:
+        dest: "{{ gitops_artifact_dir }}/{{ _slug }}/PR_META.json"
+        mode: "0644"
+        content: |
+          {{
+            {
+              'cve_id': cve_id,
+              'pr_url': pr_url,
+              'pr_number': pr_number,
+              'pr_branch': _branch,
+              'pr_mode': pr_mode,
+              'package': _pypi.package,
+              'fixed_version': _pypi.fixed_version
+            } | to_nice_json
+          }}
+
+    - name: Show GitOps PR result
+      ansible.builtin.debug:
+        msg:
+          - "mode={{ pr_mode }}"
+          - "package={{ _pypi.package }}=={{ _pypi.fixed_version }}"
+          - "pr_url={{ pr_url }}"
+
+    - name: Publish PR artifacts
+      ansible.builtin.set_stats:
+        data:
+          pr_url: "{{ pr_url }}"
+          pr_number: "{{ pr_number }}"
+          pr_branch: "{{ _branch }}"
+          pr_title: "{{ pr_title }}"
+          pr_mode: "{{ pr_mode }}"
+          cve_id: "{{ cve_id }}"
+          lightwell_package: "{{ _pypi.package }}"
+          lightwell_fixed_version: "{{ _pypi.fixed_version }}"

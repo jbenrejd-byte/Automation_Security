@@ -1,7 +1,5 @@
 ---
-# Maps demo CVEs to real packages / compensating controls on RHEL cloud-stack VMs.
-# Unknown CVEs fall back to openssl (always present on RHEL).
-
+# CVE → package map for host remediation on RHEL cloud-stack VMs.
 cve_package_map:
   CVE-2024-3094: xz
   CVE-2024-6387: openssh
@@ -9,13 +7,34 @@ cve_package_map:
   CVE-2023-44487: httpd
   CVE-2021-44228: java-17-openjdk-headless
 
+# Lightwell / app dependency map (Path 3B)
+cve_pypi_map:
+  CVE-2024-3094: { package: urllib3, fixed_version: "2.2.2" }
+  CVE-2024-35195: { package: requests, fixed_version: "2.32.3" }
+  CVE-2023-32681: { package: requests, fixed_version: "2.31.0" }
+
 mitigation_profile:
   evidence_dir: /etc/security-demo
   sysctl:
     net.ipv4.conf.all.rp_filter: "1"
     net.ipv4.conf.default.rp_filter: "1"
+  # Pre-mitigation exposure score used for before/after attenuation demo
+  cvss_before: 9.8
+  cvss_after_mitigated: 4.3
 
-# Controller EE paths (no root required). Host evidence stays under /etc/security-demo/.
+# Optional integrations — set via JT extra_vars / credentials when available
+tpa_url: "{{ tpa_url | default(lookup('env', 'TPA_URL') | default('', true), true) }}"
+tpa_token: "{{ tpa_token | default(lookup('env', 'TPA_TOKEN') | default('', true), true) }}"
+gitea_url: "{{ gitea_url | default(lookup('env', 'GITEA_URL') | default('', true), true) }}"
+gitea_token: "{{ gitea_token | default(lookup('env', 'GITEA_TOKEN') | default('', true), true) }}"
+gitea_owner: "{{ gitea_owner | default('lightwell') }}"
+gitea_repo: "{{ gitea_repo | default('lightwell') }}"
+lightwell_clone_url: "{{ lightwell_clone_url | default('') }}"
+itsm_webhook_url: "{{ itsm_webhook_url | default('') }}"
+
+# Controller EE artifact paths (no root required)
 gitops_artifact_dir: /tmp/security-demo/gitops
 itsm_artifact_dir: /tmp/security-demo/itsm
 audit_artifact_dir: /tmp/security-demo/audit
+sbom_artifact_dir: /tmp/security-demo/sbom
+fixtures_dir: "{{ playbook_dir }}/../fixtures"

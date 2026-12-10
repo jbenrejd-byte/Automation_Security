@@ -1,0 +1,180 @@
+---
+# Close Loop - Upload SBOMs, Remove CME Controls, Final Report
+- name: Close Loop - Upload SBOMs, Remove CME Controls, Final Report
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../vars/cve_remediation.yml
+  vars:
+    cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
+    target_host: "{{ target_host | default('aws-rhel9') }}"
+    route: "{{ route | default('patch') }}"
+    ticket_id: "{{ ticket_id | default('N/A') }}"
+    ai_reasoning: "{{ ai_reasoning | default('') }}"
+    mitigation_block_port: "{{ mitigation_block_port | default(2323) }}"
+    _slug: "{{ cve_id | lower | regex_replace('[^a-z0-9]+', '-') }}"
+    _rich_rule: 'rule family="ipv4" port port="{{ mitigation_block_port }}" protocol="tcp" reject'
+
+  tasks:
+    - name: Build auditor evidence pack shell
+      ansible.builtin.set_fact:
+        evidence_pack:
+          cve_id: "{{ cve_id }}"
+          target_host: "{{ target_host }}"
+          route: "{{ route }}"
+          ticket_id: "{{ ticket_id }}"
+          ai_reasoning: "{{ ai_reasoning }}"
+          closed_at: "{{ ansible_date_time.iso8601 }}"
+          actions: []
+
+- name: Remove temporary CME controls on production host when present
+  hosts: "{{ target_host | default('aws-rhel9') }}"
+  gather_facts: false
+  become: true
+  vars_files:
+    - ../vars/cve_remediation.yml
+  vars:
+    cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
+    mitigation_block_port: "{{ mitigation_block_port | default(2323) }}"
+    mitigation_marker: "{{ mitigation_profile.evidence_dir }}/mitigations/{{ cve_id }}.applied"
+    _rich_rule: 'rule family="ipv4" port port="{{ mitigation_block_port }}" protocol="tcp" reject'
+
+  tasks:
+    - name: Check whether CME marker exists
+      ansible.builtin.stat:
+        path: "{{ mitigation_marker }}"
+      register: _cme
+
+    - name: Remove CME firewalld rich rule when present
+      when: _cme.stat.exists
+      ansible.builtin.command:
+        cmd: "{{ item }}"
+      loop:
+        - firewall-cmd --permanent --remove-rich-rule='{{ _rich_rule }}'
+        - firewall-cmd --remove-rich-rule='{{ _rich_rule }}'
+      register: _rm_fw
+      failed_when: false
+      changed_when: _rm_fw.rc == 0
+
+    - name: Remove CME sysctl drop-in when present
+      when: _cme.stat.exists
+      ansible.builtin.file:
+        path: /etc/sysctl.d/99-security-demo-cme.conf
+        state: absent
+
+    - name: Mark CME cleaned on evidence file
+      when: _cme.stat.exists
+      ansible.builtin.lineinfile:
+        path: "{{ mitigation_marker }}"
+        line: "cme_removed_at={{ lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ') }}"
+
+    - name: Publish CME cleanup flag
+      ansible.builtin.set_stats:
+        data:
+          cme_removed: "{{ 'true' if _cme.stat.exists else 'false' }}"
+
+- name: Generate final SBOM upload + audit report
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../vars/cve_remediation.yml
+  vars:
+    cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
+    target_host: "{{ target_host | default('aws-rhel9') }}"
+    route: "{{ route | default('patch') }}"
+    ticket_id: "{{ ticket_id | default('N/A') }}"
+    ai_reasoning: "{{ ai_reasoning | default('') }}"
+    _slug: "{{ cve_id | lower | regex_replace('[^a-z0-9]+', '-') }}"
+    _pkg: "{{ cve_package_map[cve_id] | default('openssl') }}"
+
+  tasks:
+    - name: Ensure audit + SBOM dirs exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - "{{ audit_artifact_dir }}"
+        - "{{ sbom_artifact_dir }}/{{ _slug }}"
+
+    - name: Write post-patch CycloneDX SBOM (host package)
+      ansible.builtin.copy:
+        dest: "{{ sbom_artifact_dir }}/{{ _slug }}/production-sbom.cdx.json"
+        mode: "0644"
+        content: |
+          {
+            "bomFormat": "CycloneDX",
+            "specVersion": "1.5",
+            "metadata": {
+              "component": {"name": "{{ target_host }}", "type": "operating-system"},
+              "timestamp": "{{ ansible_date_time.iso8601 }}"
+            },
+            "components": [
+              {"type": "library", "name": "{{ _pkg }}", "version": "patched-latest"}
+            ],
+            "vulnerabilities": []
+          }
+
+    - name: Upload production SBOM to TPA when configured
+      when: (tpa_url | default('') | length) > 0 and (tpa_token | default('') | length) > 0
+      ansible.builtin.uri:
+        url: "{{ tpa_url }}/api/v2/sbom"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ tpa_token }}"
+          Content-Type: application/json
+        body: "{{ lookup('file', sbom_artifact_dir ~ '/' ~ _slug ~ '/production-sbom.cdx.json') }}"
+        body_format: json
+        status_code: [200, 201, 202]
+        validate_certs: false
+      register: _tpa_upload
+      failed_when: false
+
+    - name: Close ITSM ticket via webhook when configured
+      when: (itsm_webhook_url | default('') | length) > 0
+      ansible.builtin.uri:
+        url: "{{ itsm_webhook_url }}"
+        method: POST
+        body_format: json
+        body:
+          ticket_id: "{{ ticket_id }}"
+          status: closed
+          cve_id: "{{ cve_id }}"
+          route: "{{ route }}"
+        status_code: [200, 201, 202, 204]
+      failed_when: false
+
+    - name: Assemble final audit report
+      ansible.builtin.set_fact:
+        evidence_pack:
+          cve_id: "{{ cve_id }}"
+          target_host: "{{ target_host }}"
+          route: "{{ route }}"
+          ticket_id: "{{ ticket_id }}"
+          ai_reasoning: "{{ ai_reasoning }}"
+          closed_at: "{{ ansible_date_time.iso8601 }}"
+          sbom_uploaded: "{{ _tpa_upload.status | default('local_only') }}"
+          production_sbom: "{{ sbom_artifact_dir }}/{{ _slug }}/production-sbom.cdx.json"
+          notes:
+            - Temporary CME controls removed when present on target
+            - Production SBOM written; uploaded to TPA when tpa_url/token set
+            - AO retains approvals, agentic outputs, and AAP job history
+
+    - name: Persist audit report
+      ansible.builtin.copy:
+        dest: "{{ audit_artifact_dir }}/{{ _slug }}-{{ ansible_date_time.epoch }}.json"
+        mode: "0644"
+        content: "{{ evidence_pack | to_nice_json }}\n"
+
+    - name: Publish close-loop artifact
+      ansible.builtin.set_stats:
+        data:
+          loop_closed: "true"
+          cve_id: "{{ cve_id }}"
+          ticket_id: "{{ ticket_id }}"
+          route: "{{ route }}"
+          evidence_pack_json: "{{ evidence_pack | to_json }}"

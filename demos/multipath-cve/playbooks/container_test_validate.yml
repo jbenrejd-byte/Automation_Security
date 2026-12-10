@@ -1,6 +1,5 @@
 ---
-# Pre-prod validation: confirm the CVE-mapped package has a fix available and
-# that a disposable container can install/update it before production patching.
+# Container Test - Validate Patch Before Production (staging)
 - name: Container Test - Validate Patch Before Production
   hosts: "{{ target_host | default('aws-rhel9') }}"
   gather_facts: true
@@ -14,32 +13,31 @@
     validation_image: "{{ validation_image | default('registry.access.redhat.com/ubi9/ubi-minimal:latest') }}"
 
   tasks:
-    - name: Collect package facts on target
+    - name: Collect package facts on staging/target host
       ansible.builtin.package_facts:
         manager: auto
 
-    - name: Require mapped package to be installed (or skip to openssl fallback state)
+    - name: Record installed package state
       ansible.builtin.set_fact:
         _pkg_present: "{{ _pkg in ansible_facts.packages }}"
         _pkg_version: "{{ ansible_facts.packages[_pkg][0].version ~ '-' ~ ansible_facts.packages[_pkg][0].release
           if _pkg in ansible_facts.packages else 'n/a' }}"
 
-    - name: Check whether a newer package is available from repos
+    - name: Check whether vendor update is available
       ansible.builtin.command:
         cmd: "dnf -q check-update {{ _pkg }}"
       register: _check_update
       changed_when: false
       failed_when: false
-      # dnf check-update: 0=none, 100=updates available, other=error
 
-    - name: Detect podman for disposable image validation
+    - name: Detect podman for isolated staging validation
       ansible.builtin.command:
         cmd: podman --version
       register: _podman
       changed_when: false
       failed_when: false
 
-    - name: Run disposable UBI package refresh dry-run when podman exists
+    - name: Install mapped package inside disposable UBI container
       when: _podman.rc == 0
       ansible.builtin.command:
         cmd: >-
@@ -49,7 +47,14 @@
       changed_when: false
       failed_when: false
 
-    - name: Decide container/pre-prod test result
+    - name: Smoke-test critical services still active on staging host
+      ansible.builtin.command:
+        cmd: systemctl is-active sshd
+      register: _smoke_sshd
+      changed_when: false
+      failed_when: false
+
+    - name: Decide staging test result
       ansible.builtin.set_fact:
         container_test_passed: >-
           {{
@@ -58,10 +63,9 @@
             (
               (force_container_test_pass | string | length == 0)
               and _pkg_present
-              and (
-                _check_update.rc in [0, 100]
-                and (_podman.rc != 0 or _container_install.rc == 0)
-              )
+              and _check_update.rc in [0, 100]
+              and _smoke_sshd.rc == 0
+              and (_podman.rc != 0 or _container_install.rc == 0)
             )
           }}
         validation_detail:
@@ -71,17 +75,17 @@
           check_update_rc: "{{ _check_update.rc }}"
           podman_used: "{{ _podman.rc == 0 }}"
           container_install_rc: "{{ _container_install.rc | default('skipped') }}"
+          smoke_sshd_rc: "{{ _smoke_sshd.rc }}"
+          failure_log: "{{ _container_install.stderr | default(_check_update.stderr) | default('') }}"
 
-    - name: Show validation detail
+    - name: Show staging validation detail
       ansible.builtin.debug:
         var: validation_detail
 
-    - name: Fail when pre-prod validation does not pass
+    - name: Fail when staging validation does not pass
       when: not (container_test_passed | bool)
       ansible.builtin.fail:
-        msg: >-
-          Pre-prod validation failed for {{ cve_id }} / package {{ _pkg }} on
-          {{ inventory_hostname }}. detail={{ validation_detail }}
+        msg: "Staging container/host validation failed for {{ cve_id }} / {{ _pkg }}: {{ validation_detail }}"
 
     - name: Publish container test artifact
       ansible.builtin.set_stats:
@@ -91,3 +95,4 @@
           mapped_package: "{{ _pkg }}"
           validated_image: "{{ validation_image if _podman.rc == 0 else 'host-dnf-check' }}"
           validation_detail_json: "{{ validation_detail | to_json }}"
+          failure_log: "{{ validation_detail.failure_log | default('') }}"

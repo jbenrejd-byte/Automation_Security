@@ -2,45 +2,67 @@
 - name: Create AI Triage Report
   hosts: localhost
   connection: local
-  gather_facts: false
+  gather_facts: true
+  vars_files:
+    - ../vars/cve_remediation.yml
   vars:
     cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
     target_host: "{{ target_host | default('aws-rhel9') }}"
+    affected_hosts: "{{ affected_hosts | default(target_host) }}"
     route: "{{ route | default('mitigate') }}"
     severity: "{{ severity | default('high') }}"
     ai_reasoning: "{{ ai_reasoning | default('') }}"
     triage_summary: "{{ triage_summary | default('') }}"
+    recommended_controls: "{{ recommended_controls | default('') }}"
+    mitigation_block_port: "{{ mitigation_block_port | default(2323) }}"
 
   tasks:
-    - name: Build triage report artifacts
+    - name: Build human-readable risk / CME proposal report
       ansible.builtin.set_fact:
-        pr_title: "security: remediate {{ cve_id }} on {{ target_host }}"
-        pr_body: |
-          ## AI Triage Report — {{ cve_id }}
+        triage_report: |
+          # AI Triage Report — {{ cve_id }}
 
-          **Target:** {{ target_host }}
           **Severity:** {{ severity }}
           **Route:** {{ route }}
+          **Affected hosts:** {{ affected_hosts }}
+          **Primary target:** {{ target_host }}
 
-          ### Summary
+          ## Summary
           {{ triage_summary | default('Automated triage completed.') }}
 
-          ### Reasoning
+          ## Reasoning
           {{ ai_reasoning | default('N/A') }}
 
-          ### Recommended next actions
-          1. Approve compensating controls (mitigation path)
-          2. Enrich ITSM with this report
-          3. Verify controls and attach evidence before close
-        change_summary: >-
-          {{ cve_id }} on {{ target_host }} routed to {{ route }}
-          (severity={{ severity }})
+          ## Proposed compensating controls (CME)
+          {{ recommended_controls | default('firewalld reject on port ' ~ mitigation_block_port ~ '; sysctl rp_filter hardening') }}
 
-    - name: Show triage report
-      ansible.builtin.debug:
-        msg:
-          - "Title: {{ pr_title }}"
-          - "{{ pr_body }}"
+          - firewalld rich-rule: reject TCP/{{ mitigation_block_port }}
+          - sysctl: {{ mitigation_profile.sysctl | to_json }}
+          - Evidence path: {{ mitigation_profile.evidence_dir }}/mitigations/{{ cve_id }}.applied
+
+          ## Approver action required
+          Approve CME Compensating Controls before production configuration changes.
+        change_summary: >-
+          {{ cve_id }} on {{ affected_hosts }} routed to {{ route }}
+          (severity={{ severity }}); CME proposal ready for approval.
+        pr_title: "security(cme): contain {{ cve_id }} on {{ target_host }}"
+        snow_work_note: |
+          CVE {{ cve_id }} — CME proposal
+          Hosts: {{ affected_hosts }}
+          Controls: firewalld reject {{ mitigation_block_port }}/tcp + sysctl rp_filter
+          AI: {{ ai_reasoning | default('n/a') }}
+
+    - name: Persist report for approver / ITSM
+      ansible.builtin.file:
+        path: "{{ itsm_artifact_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Write triage report artifact
+      ansible.builtin.copy:
+        dest: "{{ itsm_artifact_dir }}/{{ cve_id | lower | regex_replace('[^a-z0-9]+', '-') }}-triage.md"
+        mode: "0644"
+        content: "{{ triage_report }}"
 
     - name: Publish triage report artifacts
       ansible.builtin.set_stats:
@@ -48,6 +70,7 @@
           cve_id: "{{ cve_id }}"
           route: "{{ route }}"
           pr_title: "{{ pr_title }}"
-          pr_body: "{{ pr_body }}"
+          pr_body: "{{ triage_report }}"
           change_summary: "{{ change_summary }}"
-          triage_report: "{{ pr_body }}"
+          triage_report: "{{ triage_report }}"
+          snow_work_note: "{{ snow_work_note }}"

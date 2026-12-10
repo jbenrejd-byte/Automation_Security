@@ -1,0 +1,30 @@
+{
+  "description": "Demo SBOM inventory used when TPA is not configured",
+  "assets": [
+    {
+      "asset_type": "host",
+      "name": "aws-rhel9",
+      "packages": ["xz", "openssl", "openssh", "httpd"],
+      "cves": ["CVE-2024-3094", "CVE-2024-6387"]
+    },
+    {
+      "asset_type": "host",
+      "name": "aws-rhel8",
+      "packages": ["openssl", "openssh"],
+      "cves": ["CVE-2024-6387"]
+    },
+    {
+      "asset_type": "container_image",
+      "name": "lightwell-app:latest",
+      "packages": ["urllib3", "requests"],
+      "cves": ["CVE-2024-3094", "CVE-2024-35195"]
+    },
+    {
+      "asset_type": "repository",
+      "name": "lightwell/lightwell",
+      "packages": ["urllib3", "requests"],
+      "cves": ["CVE-2024-3094", "CVE-2024-35195", "CVE-2023-32681"],
+      "manifest": "requirements.txt"
+    }
+  ]
+}

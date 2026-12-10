@@ -1,0 +1,114 @@
+---
+# SBOM Scan and Upload - Confirm CVE Resolved in TPA
+- name: SBOM Scan and Upload - Confirm CVE Resolved in TPA
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../vars/cve_remediation.yml
+  vars:
+    cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
+    target_host: "{{ target_host | default('aws-rhel9') }}"
+    pr_url: "{{ pr_url | default('') }}"
+    _slug: "{{ cve_id | lower | regex_replace('[^a-z0-9]+', '-') }}"
+    _pypi: "{{ cve_pypi_map[cve_id] | default({'package': 'urllib3', 'fixed_version': '2.2.2'}) }}"
+    _scan_dir: "{{ sbom_artifact_dir }}/{{ _slug }}"
+
+  tasks:
+    - name: Ensure SBOM artifact directory exists
+      ansible.builtin.file:
+        path: "{{ _scan_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Detect syft for SBOM generation
+      ansible.builtin.command:
+        cmd: syft version
+      register: _syft
+      changed_when: false
+      failed_when: false
+
+    - name: Detect trivy for vulnerability confirm
+      ansible.builtin.command:
+        cmd: trivy --version
+      register: _trivy
+      changed_when: false
+      failed_when: false
+
+    - name: Generate CycloneDX SBOM with syft when available
+      when: _syft.rc == 0
+      ansible.builtin.command:
+        cmd: >-
+          syft dir:{{ gitops_artifact_dir }}/{{ _slug }}/lightwell
+          -o cyclonedx-json={{ _scan_dir }}/sbom.cdx.json
+      register: _syft_run
+      changed_when: true
+      failed_when: false
+
+    - name: Write demo CycloneDX SBOM when syft is unavailable
+      when: _syft.rc != 0 or (_syft_run.rc | default(1)) != 0
+      ansible.builtin.copy:
+        dest: "{{ _scan_dir }}/sbom.cdx.json"
+        mode: "0644"
+        content: |
+          {
+            "bomFormat": "CycloneDX",
+            "specVersion": "1.5",
+            "metadata": {
+              "component": {"name": "lightwell", "type": "application"},
+              "timestamp": "{{ ansible_date_time.iso8601 }}"
+            },
+            "components": [
+              {
+                "type": "library",
+                "name": "{{ _pypi.package }}",
+                "version": "{{ _pypi.fixed_version }}",
+                "purl": "pkg:pypi/{{ _pypi.package }}@{{ _pypi.fixed_version }}"
+              }
+            ],
+            "vulnerabilities": []
+          }
+
+    - name: Confirm fixed package version in requirements change-set
+      ansible.builtin.command:
+        cmd: grep -E '^{{ _pypi.package }}=={{ _pypi.fixed_version }}$' {{ gitops_artifact_dir }}/{{ _slug }}/lightwell/requirements.txt
+      register: _grep_fix
+      changed_when: false
+      failed_when: false
+
+    - name: Upload SBOM to TPA when configured
+      when: (tpa_url | default('') | length) > 0 and (tpa_token | default('') | length) > 0
+      ansible.builtin.uri:
+        url: "{{ tpa_url }}/api/v2/sbom"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ tpa_token }}"
+          Content-Type: application/json
+        body: "{{ lookup('file', _scan_dir ~ '/sbom.cdx.json') }}"
+        body_format: json
+        status_code: [200, 201, 202]
+        validate_certs: false
+      register: _tpa_upload
+      failed_when: false
+
+    - name: Decide CVE cleared status
+      ansible.builtin.set_fact:
+        cve_cleared: "{{ _grep_fix.rc == 0 }}"
+        sbom_mode: "{{ 'syft' if _syft.rc == 0 else 'fixture' }}"
+        tpa_upload_status: "{{ _tpa_upload.status | default('skipped') }}"
+
+    - name: Fail when fixed dependency is not present
+      when: not cve_cleared
+      ansible.builtin.fail:
+        msg: "CVE {{ cve_id }} still present — {{ _pypi.package }}=={{ _pypi.fixed_version }} not found in Lightwell requirements"
+
+    - name: Publish SBOM scan artifacts
+      ansible.builtin.set_stats:
+        data:
+          cve_id: "{{ cve_id }}"
+          cve_cleared: "{{ 'true' if cve_cleared else 'false' }}"
+          sbom_path: "{{ _scan_dir }}/sbom.cdx.json"
+          sbom_mode: "{{ sbom_mode }}"
+          tpa_upload_status: "{{ tpa_upload_status | string }}"
+          pr_url: "{{ pr_url }}"
