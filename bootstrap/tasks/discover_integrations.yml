@@ -199,7 +199,17 @@
 - name: Set OpenFlake admin password fact
   when: (_of_secret.resources | default([]) | length) > 0
   ansible.builtin.set_fact:
-    openflake_admin_password: "{{ _of_secret.resources[0].data.admin-password | default(_of_secret.resources[0].data.ADMIN_PASSWORD | default('')) | b64decode }}"
+    openflake_admin_password: >-
+      {{
+        (
+          _of_secret.resources[0].data['admin-password']
+          | default(_of_secret.resources[0].data['admin_password']
+          | default(_of_secret.resources[0].data['ADMIN_PASSWORD']
+          | default(_of_secret.resources[0].data['password']
+          | default('', true), true), true), true)
+        )
+        | b64decode
+      }}
     openflake_admin_user: "{{ openflake_admin_user | default('admin') }}"
 
 - name: Warn when OpenFlake was not discovered
