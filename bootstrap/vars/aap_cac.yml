@@ -42,6 +42,19 @@ controller_templates:
     use_fact_cache: true
     extra_vars: *multipath_integration_vars
 
+  - name: Check Patch Availability - Vendor Errata / DNF
+    description: Live dnf updateinfo/check-update probe used to drive patch vs mitigate routing
+    organization: "{{ security_demo_organization }}"
+    project: "{{ multipath_cve_project_name }}"
+    playbook: demos/multipath-cve/playbooks/check_patch_availability.yml
+    inventory: "{{ security_demo_inventory }}"
+    credentials:
+      - "{{ multipath_cve_machine_credential | default('APD Machine Credential') }}"
+    ask_variables_on_launch: true
+    ask_limit_on_launch: true
+    use_fact_cache: true
+    extra_vars: *multipath_integration_vars
+
   - name: Create AI Triage Report
     description: Human-readable CME risk summary / ITSM work note for approver
     organization: "{{ security_demo_organization }}"
