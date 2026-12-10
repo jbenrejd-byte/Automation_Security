@@ -1,5 +1,6 @@
 ---
 # Discover Gitea + OpenFlake endpoints and seed the Lightwell repo used by Path 3B.
+# Gitea is optional: if Shared Services SSH failed, we warn and continue (patch/CME paths still work).
 
 - name: Load AAP auth helpers
   ansible.builtin.include_tasks: _aap_auth.yml
@@ -43,135 +44,132 @@
     gitea_admin_user: "{{ gitea_admin_user | default('apdadmin') }}"
     gitea_admin_password: "{{ gitea_admin_password | default('Ansible123!') }}"
 
-- name: Require discovered Gitea URL
-  ansible.builtin.assert:
-    that:
-      - (gitea_url | default('') | length) > 0
-      - "'http://:' not in gitea_url"
-    fail_msg: >-
-      Could not discover Gitea URL from host aws_gitea.
-      Confirm Shared Services / Provision Gitea succeeded, or set gitea_url extra_var.
-
-- name: Wait for Gitea API
-  ansible.builtin.uri:
-    url: "{{ gitea_url }}/api/v1/version"
-    method: GET
-    validate_certs: false
-    status_code: [200]
-  register: _gitea_ver
-  until: _gitea_ver.status | default(0) == 200
-  retries: 40
-  delay: 10
-
-- name: Create Gitea access token for automation
-  ansible.builtin.uri:
-    url: "{{ gitea_url }}/api/v1/users/{{ gitea_admin_user }}/tokens"
-    method: POST
-    url_username: "{{ gitea_admin_user }}"
-    url_password: "{{ gitea_admin_password }}"
-    force_basic_auth: true
-    validate_certs: false
-    body_format: json
-    body:
-      name: "multipath-cve-{{ ansible_date_time.epoch | default(lookup('pipe', 'date +%s')) }}"
-      scopes:
-        - write:repository
-        - write:organization
-        - write:user
-    status_code: [200, 201, 409]
-  register: _gitea_token_create
-  failed_when: false
-
-- name: Set gitea_token from create response
-  when: _gitea_token_create.json.sha1 is defined
+- name: Detect whether Gitea URL looks usable
   ansible.builtin.set_fact:
-    gitea_token: "{{ _gitea_token_create.json.sha1 }}"
+    _gitea_ready: >-
+      {{
+        (gitea_url | default('') | length) > 0
+        and ('http://:' not in (gitea_url | default('')))
+        and (gitea_url | default('') != 'http://:3000')
+      }}
 
-- name: List Gitea tokens when create conflicted
-  when: gitea_token is not defined
-  ansible.builtin.uri:
-    url: "{{ gitea_url }}/api/v1/users/{{ gitea_admin_user }}/tokens"
-    method: GET
-    url_username: "{{ gitea_admin_user }}"
-    url_password: "{{ gitea_admin_password }}"
-    force_basic_auth: true
-    validate_certs: false
-    return_content: true
-  register: _gitea_tokens
+- name: Warn when Gitea is unavailable (GitOps path will fail until fixed)
+  when: not (_gitea_ready | bool)
+  ansible.builtin.debug:
+    msg: >-
+      Gitea not discovered (Shared Services/SSH likely failed).
+      Continuing without Lightwell seed. Fix SG SSH (open_aws_ssh stage) and
+      re-run provision_shared_services + discover_integrations later.
+      Or set gitea_url extra_var manually.
 
-- name: Fail clearly when Gitea token missing
-  ansible.builtin.assert:
-    that:
-      - (gitea_token | default('') | length) > 0
-    fail_msg: >-
-      Could not create/read a Gitea API token for {{ gitea_admin_user }} at {{ gitea_url }}.
-      Default login is apdadmin / Ansible123!.
+- name: Configure Gitea token + Lightwell repo when Gitea is reachable
+  when: _gitea_ready | bool
+  block:
+    - name: Wait for Gitea API
+      ansible.builtin.uri:
+        url: "{{ gitea_url }}/api/v1/version"
+        method: GET
+        validate_certs: false
+        status_code: [200]
+      register: _gitea_ver
+      until: _gitea_ver.status | default(0) == 200
+      retries: 40
+      delay: 10
 
-- name: Ensure Lightwell organization exists
-  ansible.builtin.uri:
-    url: "{{ gitea_url }}/api/v1/orgs"
-    method: POST
-    headers:
-      Authorization: "token {{ gitea_token }}"
-      Content-Type: application/json
-    body_format: json
-    body:
-      username: "{{ gitea_owner | default('lightwell') }}"
-      visibility: "public"
-    status_code: [201, 422]
-    validate_certs: false
-  register: _lw_org
-  failed_when: false
+    - name: Create Gitea access token for automation
+      ansible.builtin.uri:
+        url: "{{ gitea_url }}/api/v1/users/{{ gitea_admin_user }}/tokens"
+        method: POST
+        url_username: "{{ gitea_admin_user }}"
+        url_password: "{{ gitea_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        body_format: json
+        body:
+          name: "multipath-cve-{{ ansible_date_time.epoch | default(lookup('pipe', 'date +%s')) }}"
+        status_code: [200, 201, 409]
+      register: _gitea_token_create
+      failed_when: false
 
-- name: Ensure Lightwell repository exists
-  ansible.builtin.uri:
-    url: "{{ gitea_url }}/api/v1/orgs/{{ gitea_owner | default('lightwell') }}/repos"
-    method: POST
-    headers:
-      Authorization: "token {{ gitea_token }}"
-      Content-Type: application/json
-    body_format: json
-    body:
-      name: "{{ gitea_repo | default('lightwell') }}"
-      private: false
-      auto_init: true
-      default_branch: main
-      description: Lightwell demo app for Multipath CVE GitOps remediation
-    status_code: [201, 409, 422]
-    validate_certs: false
-  register: _lw_repo
-  failed_when: false
+    - name: Set gitea_token from create response
+      when: _gitea_token_create.json.sha1 is defined
+      ansible.builtin.set_fact:
+        gitea_token: "{{ _gitea_token_create.json.sha1 }}"
 
-- name: Set Lightwell clone URL
-  ansible.builtin.set_fact:
-    gitea_owner: "{{ gitea_owner | default('lightwell') }}"
-    gitea_repo: "{{ gitea_repo | default('lightwell') }}"
-    lightwell_clone_url: "{{ gitea_url }}/{{ gitea_owner | default('lightwell') }}/{{ gitea_repo | default('lightwell') }}.git"
+    - name: Warn when Gitea token missing
+      when: (gitea_token | default('') | length) == 0
+      ansible.builtin.debug:
+        msg: >-
+          Could not create Gitea API token for {{ gitea_admin_user }} at {{ gitea_url }}.
+          Default login is apdadmin / Ansible123!.
 
-- name: Push vulnerable baseline requirements.txt into Lightwell
-  ansible.builtin.shell: |
-    set -euo pipefail
-    WORK=$(mktemp -d)
-    cd "$WORK"
-    git clone "{{ lightwell_clone_url }}" repo
-    cd repo
-    git config user.email "security-demo@example.com"
-    git config user.name "Security Demo Bootstrap"
-    cat > requirements.txt <<'EOF'
-    # Lightwell application dependencies (vulnerable baseline for Multipath CVE demo)
-    requests==2.28.0
-    urllib3==1.26.18
-    flask==3.0.0
-    aiohttp==3.9.0
-    EOF
-    git add requirements.txt
-    git commit -m "baseline: vulnerable dependency set for CVE demo" || true
-    git push "https://{{ gitea_admin_user }}:{{ gitea_token }}@{{ gitea_url | regex_replace('^https?://', '') }}/{{ gitea_owner }}/{{ gitea_repo }}.git" HEAD:main
-  args:
-    executable: /bin/bash
-  no_log: true
-  register: _lw_push
-  changed_when: true
+    - name: Ensure Lightwell organization exists
+      when: (gitea_token | default('') | length) > 0
+      ansible.builtin.uri:
+        url: "{{ gitea_url }}/api/v1/orgs"
+        method: POST
+        headers:
+          Authorization: "token {{ gitea_token }}"
+          Content-Type: application/json
+        body_format: json
+        body:
+          username: "{{ gitea_owner | default('lightwell') }}"
+          visibility: "public"
+        status_code: [201, 422]
+        validate_certs: false
+      failed_when: false
+
+    - name: Ensure Lightwell repository exists
+      when: (gitea_token | default('') | length) > 0
+      ansible.builtin.uri:
+        url: "{{ gitea_url }}/api/v1/orgs/{{ gitea_owner | default('lightwell') }}/repos"
+        method: POST
+        headers:
+          Authorization: "token {{ gitea_token }}"
+          Content-Type: application/json
+        body_format: json
+        body:
+          name: "{{ gitea_repo | default('lightwell') }}"
+          private: false
+          auto_init: true
+          default_branch: main
+          description: Lightwell demo app for Multipath CVE GitOps remediation
+        status_code: [201, 409, 422]
+        validate_certs: false
+      failed_when: false
+
+    - name: Set Lightwell clone URL
+      when: (gitea_token | default('') | length) > 0
+      ansible.builtin.set_fact:
+        gitea_owner: "{{ gitea_owner | default('lightwell') }}"
+        gitea_repo: "{{ gitea_repo | default('lightwell') }}"
+        lightwell_clone_url: "{{ gitea_url }}/{{ gitea_owner | default('lightwell') }}/{{ gitea_repo | default('lightwell') }}.git"
+
+    - name: Push vulnerable baseline requirements.txt into Lightwell
+      when: (gitea_token | default('') | length) > 0
+      ansible.builtin.shell: |
+        set -euo pipefail
+        WORK=$(mktemp -d)
+        cd "$WORK"
+        git clone "{{ lightwell_clone_url }}" repo
+        cd repo
+        git config user.email "security-demo@example.com"
+        git config user.name "Security Demo Bootstrap"
+        cat > requirements.txt <<'EOF'
+        # Lightwell application dependencies (vulnerable baseline for Multipath CVE demo)
+        requests==2.28.0
+        urllib3==1.26.18
+        flask==3.0.0
+        aiohttp==3.9.0
+        EOF
+        git add requirements.txt
+        git commit -m "baseline: vulnerable dependency set for CVE demo" || true
+        git push "https://{{ gitea_admin_user }}:{{ gitea_token }}@{{ gitea_url | regex_replace('^https?://', '') }}/{{ gitea_owner }}/{{ gitea_repo }}.git" HEAD:main
+      args:
+        executable: /bin/bash
+      no_log: true
+      changed_when: true
+      failed_when: false
 
 - name: Discover OpenFlake route on OpenShift
   when: (K8S_AUTH_HOST | default('') | length) > 0
@@ -242,7 +240,6 @@
             ]
           }
     status_code: [200, 201]
-  register: _tpa_bom
   failed_when: false
 
 - name: Also register aws-rhel9 host project SBOM for package CVEs
@@ -284,8 +281,8 @@
 - name: Summarize discovered integrations
   ansible.builtin.debug:
     msg:
-      - "gitea_url={{ gitea_url }}"
-      - "lightwell_clone_url={{ lightwell_clone_url }}"
+      - "gitea_url={{ gitea_url | default('(not set)') }}"
+      - "lightwell_clone_url={{ lightwell_clone_url | default('(not set)') }}"
       - "tpa_url={{ tpa_url | default('(not set)') }}"
       - "openflake_url={{ openflake_url | default('(not set)') }}"
       - "itsm_webhook_url={{ itsm_webhook_url | default('(not set)') }}"

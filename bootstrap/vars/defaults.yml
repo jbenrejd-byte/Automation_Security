@@ -4,12 +4,17 @@
 security_demo_stages:
   # Cloud stack 5 VMs — leave false when Deploy Cloud Stack already ran
   provision_cloud_stack: false
+  # Open TCP 22/3000/8065 on aws-test-sg (needs AWS credential on this JT)
+  open_aws_ssh: true
   # Gitea/OpenFlake — set false if Shared Services already succeeded
   provision_shared_services: true
   install_ao: true
   provision_tpa: true
   discover_integrations: true
   seed_multipath_cve: true
+
+# CIDR allowed for SSH/Gitea/Mattermost (lab default: anywhere)
+aws_ssh_cidr: 0.0.0.0/0
 
 aap_validate_certs: false
 

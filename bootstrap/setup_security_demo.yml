@@ -10,6 +10,7 @@
 # Attach credentials:
 #   - AAP/Controller credential (CONTROLLER_*)
 #   - OpenShift API Bearer Token (AO seed + Dependency-Track + OpenFlake discovery)
+#   - Amazon Web Services (to open SG SSH for Gitea/Mattermost — open_aws_ssh stage)
 # Cloud Stack / Shared Services / AO Install use credentials already on those APD templates.
 
 - name: Security demo bootstrap (launch APD templates + provision integrations + seed CVE)
@@ -20,7 +21,8 @@
     - vars/defaults.yml
   vars:
     security_demo_stages: "{{ security_demo_stages | default({}) }}"
-    _stage_cloud_stack: "{{ security_demo_stages.provision_cloud_stack | default(true) | bool }}"
+    _stage_cloud_stack: "{{ security_demo_stages.provision_cloud_stack | default(false) | bool }}"
+    _stage_open_aws_ssh: "{{ security_demo_stages.open_aws_ssh | default(true) | bool }}"
     _stage_shared_services: "{{ security_demo_stages.provision_shared_services | default(true) | bool }}"
     _stage_ao: "{{ security_demo_stages.install_ao | default(true) | bool }}"
     _stage_tpa: "{{ security_demo_stages.provision_tpa | default(true) | bool }}"
@@ -44,6 +46,10 @@
     - name: Launch Deploy Cloud Stack in AWS (5 VMs)
       ansible.builtin.include_tasks: tasks/provision_cloud_stack.yml
       when: _stage_cloud_stack
+
+    - name: Open AWS SG for SSH/Gitea/Mattermost
+      ansible.builtin.include_tasks: tasks/open_aws_ssh.yml
+      when: _stage_open_aws_ssh
 
     - name: Launch Shared Services (Gitea + OpenFlake)
       ansible.builtin.include_tasks: tasks/provision_shared_services.yml

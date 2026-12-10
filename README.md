@@ -18,7 +18,7 @@ Bootstrap for **Automated Vulnerability Management** on an AAP that already has 
 | Project SCM | `https://github.com/jbenrejd-byte/Automation_Security.git` |
 | Playbook | `bootstrap/setup_security_demo.yml` |
 | Inventory | localhost |
-| Credentials | AAP/Controller; OpenShift API token (AO + Dependency-Track + OpenFlake) |
+| Credentials | AAP/Controller; OpenShift API token; **AWS** (opens SG SSH for Gitea/Mattermost) |
 
 Optional extra vars:
 

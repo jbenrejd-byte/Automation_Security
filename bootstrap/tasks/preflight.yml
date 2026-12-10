@@ -57,6 +57,7 @@
     msg:
       - "AAP: {{ aap_hostname }}"
       - "Cloud stack VMs = {{ _stage_cloud_stack }}"
+      - "Open AWS SG SSH = {{ _stage_open_aws_ssh }}"
       - "Shared services (Gitea/OpenFlake) = {{ _stage_shared_services }}"
       - "AO Install = {{ _stage_ao }}"
       - "TPA/Dependency-Track = {{ _stage_tpa }}"
