@@ -41,9 +41,9 @@ security_demo_stages:
 
 Open Automation Orchestrator → **Multipath CVE Routing Mitigation and Patching** (Publish if Draft).
 
-- **Real AI:** agentic triage + GitOps report nodes (LiteMaaS from AO Install)
-- Leave `patch_available` empty for AI to choose, or set `true`/`false` to force a path
-- Approve human gates on patch / mitigate paths
+- Stages match Learning Day: TPA SBOM lookup → AI triage → patch / CME / Lightwell GitOps / log
+- Optional: `force_route=patch|mitigate|gitops|log` (or leave empty for AI)
+- Approve human gates: CME controls + production patch
 
 Re-seed only (after AO is up):
 
