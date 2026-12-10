@@ -317,10 +317,29 @@
         if __node_in.type == 'agentic'
         else {}
       }}
+    __script_overrides: >-
+      {{
+        (
+          {
+            'inputs': (__node_params.inputs | default({}))
+              | combine({
+                  'gitea_url': gitea_url | default(''),
+                  'gitea_token': gitea_token | default(''),
+                  'gitea_owner': gitea_owner | default('lightwell'),
+                  'gitea_repo': gitea_repo | default('lightwell')
+                })
+          }
+        )
+        if __node_in.type == 'script'
+        else {}
+      }}
     __node_out: >-
       {{
         __node_in | combine({
-          'parameters': __node_params | combine(__jt_overrides) | combine(__agentic_overrides)
+          'parameters': __node_params
+            | combine(__jt_overrides)
+            | combine(__agentic_overrides)
+            | combine(__script_overrides)
         })
       }}
 

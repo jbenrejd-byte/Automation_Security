@@ -1,12 +1,24 @@
 ---
 # Configuration-as-code for Multipath CVE job templates on AAP.
-# AI triage / SBOM correlation / escalate / log-only are AO agentic (LiteMaaS).
-# Wait for PR merge is an AO script node (not a JT).
+# Integration endpoints/tokens come from bootstrap discover_integrations / provision_tpa.
 
 controller_configuration_async_retries: 60
 controller_configuration_async_delay: 2
 controller_configuration_loop_delay: 0
 controller_configuration_secure_logging: false
+
+_multipath_integration_vars: &multipath_integration_vars
+  tpa_url: "{{ tpa_url | default('') }}"
+  tpa_token: "{{ tpa_token | default('') }}"
+  gitea_url: "{{ gitea_url | default('') }}"
+  gitea_token: "{{ gitea_token | default('') }}"
+  gitea_owner: "{{ gitea_owner | default('lightwell') }}"
+  gitea_repo: "{{ gitea_repo | default('lightwell') }}"
+  lightwell_clone_url: "{{ lightwell_clone_url | default('') }}"
+  openflake_url: "{{ openflake_url | default('') }}"
+  itsm_webhook_url: "{{ itsm_webhook_url | default('') }}"
+  openflake_admin_user: "{{ openflake_admin_user | default('admin') }}"
+  openflake_admin_password: "{{ openflake_admin_password | default('') }}"
 
 controller_projects:
   - name: "{{ multipath_cve_project_name }}"
@@ -21,22 +33,24 @@ controller_projects:
 
 controller_templates:
   - name: CVE Correlation - TPA SBOM Lookup
-    description: Correlate CVE against TPA / CycloneDX SBOM inventory for hosts, images, repos
+    description: Correlate CVE against live TPA/Dependency-Track SBOM inventory
     organization: "{{ security_demo_organization }}"
     project: "{{ multipath_cve_project_name }}"
     playbook: demos/multipath-cve/playbooks/tpa_sbom_lookup.yml
     inventory: "{{ security_demo_inventory }}"
     ask_variables_on_launch: true
     use_fact_cache: true
+    extra_vars: *multipath_integration_vars
 
   - name: Create AI Triage Report
-    description: Human-readable CME risk summary / ServiceNow work note for approver
+    description: Human-readable CME risk summary / ITSM work note for approver
     organization: "{{ security_demo_organization }}"
     project: "{{ multipath_cve_project_name }}"
     playbook: demos/multipath-cve/playbooks/create_ai_triage_report.yml
     inventory: "{{ security_demo_inventory }}"
     ask_variables_on_launch: true
     use_fact_cache: true
+    extra_vars: *multipath_integration_vars
 
   - name: CME Mitigate - Apply Compensating Controls
     description: Apply temporary firewalld/sysctl CME containment on affected hosts
@@ -49,6 +63,7 @@ controller_templates:
     ask_variables_on_launch: true
     ask_limit_on_launch: true
     use_fact_cache: true
+    extra_vars: *multipath_integration_vars
 
   - name: CME Verify - CVSS Attenuation Before vs After
     description: Verify CME controls and record before/after CVSS attenuation
@@ -61,24 +76,27 @@ controller_templates:
     ask_variables_on_launch: true
     ask_limit_on_launch: true
     use_fact_cache: true
+    extra_vars: *multipath_integration_vars
 
   - name: App GitOps - Create PR (Lightwell PyPI Fix)
-    description: Bump Lightwell requirements.txt and open Gitea PR when configured
+    description: Clone Lightwell from Gitea, bump requirements.txt, open real PR
     organization: "{{ security_demo_organization }}"
     project: "{{ multipath_cve_project_name }}"
     playbook: demos/multipath-cve/playbooks/lightwell_gitops_create_pr.yml
     inventory: "{{ security_demo_inventory }}"
     ask_variables_on_launch: true
     use_fact_cache: true
+    extra_vars: *multipath_integration_vars
 
   - name: SBOM Scan and Upload - Confirm CVE Resolved in TPA
-    description: Generate CycloneDX SBOM (syft/fixture) and upload to TPA when configured
+    description: syft CycloneDX scan + upload to Dependency-Track/TPA
     organization: "{{ security_demo_organization }}"
     project: "{{ multipath_cve_project_name }}"
     playbook: demos/multipath-cve/playbooks/sbom_scan_upload_tpa.yml
     inventory: "{{ security_demo_inventory }}"
     ask_variables_on_launch: true
     use_fact_cache: true
+    extra_vars: *multipath_integration_vars
 
   - name: Container Test - Validate Patch Before Production
     description: Staging dnf/podman validation + smoke tests before production patch
@@ -91,6 +109,7 @@ controller_templates:
     ask_variables_on_launch: true
     ask_limit_on_launch: true
     use_fact_cache: true
+    extra_vars: *multipath_integration_vars
 
   - name: Patch and Verify - Production
     description: Rolling production dnf patch + health/updateinfo verification
@@ -103,9 +122,10 @@ controller_templates:
     ask_variables_on_launch: true
     ask_limit_on_launch: true
     use_fact_cache: true
+    extra_vars: *multipath_integration_vars
 
   - name: Close Loop - Upload SBOMs, Remove CME Controls, Final Report
-    description: Remove temporary CME, upload clean SBOM to TPA, write audit pack
+    description: Remove CME, upload clean SBOM to TPA, close OpenFlake ticket
     organization: "{{ security_demo_organization }}"
     project: "{{ multipath_cve_project_name }}"
     playbook: demos/multipath-cve/playbooks/close_loop_upload_sboms.yml
@@ -115,3 +135,4 @@ controller_templates:
     ask_variables_on_launch: true
     ask_limit_on_launch: true
     use_fact_cache: true
+    extra_vars: *multipath_integration_vars

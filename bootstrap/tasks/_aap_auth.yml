@@ -1,0 +1,8 @@
+---
+# Shared AAP URI auth facts (include after preflight).
+- name: Shared AAP API auth facts
+  ansible.builtin.set_fact:
+    _aap_uri_user: "{{ _controller_username if _controller_oauth_token | length == 0 else omit }}"
+    _aap_uri_pass: "{{ _controller_password if _controller_oauth_token | length == 0 else omit }}"
+    _aap_uri_basic: "{{ _controller_oauth_token | length == 0 }}"
+    _aap_uri_headers: "{{ {'Authorization': 'Bearer ' ~ _controller_oauth_token} if _controller_oauth_token | length > 0 else {} }}"

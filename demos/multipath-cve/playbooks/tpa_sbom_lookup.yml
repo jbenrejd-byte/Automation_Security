@@ -1,6 +1,5 @@
 ---
-# CVE Correlation - TPA SBOM Lookup
-# Queries TPA when configured; otherwise correlates against demo CycloneDX inventory + live host packages.
+# CVE Correlation - TPA SBOM Lookup (Dependency-Track / TPA REST API — no fixtures)
 - name: CVE Correlation - TPA SBOM Lookup
   hosts: localhost
   connection: local
@@ -13,68 +12,111 @@
     severity: "{{ severity | default('critical') }}"
 
   tasks:
-    - name: Load demo SBOM inventory fixture
-      ansible.builtin.slurp:
-        src: "{{ playbook_dir }}/../fixtures/sample_sbom_inventory.json"
-      register: _sbom_fixture
+    - name: Require TPA / Dependency-Track API configuration
+      ansible.builtin.assert:
+        that:
+          - (tpa_url | default('') | length) > 0
+          - (tpa_token | default('') | length) > 0
+        fail_msg: >-
+          tpa_url and tpa_token are required. Re-run bootstrap with
+          provision_tpa enabled (Dependency-Track on OpenShift).
 
-    - name: Parse demo SBOM inventory
-      ansible.builtin.set_fact:
-        _inventory: "{{ _sbom_fixture.content | b64decode | from_json }}"
-
-    - name: Correlate CVE against demo SBOM assets
-      ansible.builtin.set_fact:
-        _matches: "{{ _inventory.assets | selectattr('cves', 'contains', cve_id) | list }}"
-
-    - name: Query TPA advisory/SBOM API when configured
-      when: (tpa_url | default('') | length) > 0 and (tpa_token | default('') | length) > 0
+    - name: List projects from TPA/Dependency-Track
       ansible.builtin.uri:
-        url: "{{ tpa_url }}/api/v2/vulnerability/{{ cve_id }}"
+        url: "{{ tpa_url }}/api/v1/project?limit=100"
         method: GET
-        headers:
-          Authorization: "Bearer {{ tpa_token }}"
-          Accept: application/json
         validate_certs: false
+        headers:
+          X-Api-Key: "{{ tpa_token }}"
+        return_content: true
+        status_code: [200]
+      register: _projects
+
+    - name: Query vulnerability findings for CVE across projects
+      ansible.builtin.uri:
+        url: "{{ tpa_url }}/api/v1/vulnerability/source/NVD/{{ cve_id }}"
+        method: GET
+        validate_certs: false
+        headers:
+          X-Api-Key: "{{ tpa_token }}"
         status_code: [200, 404]
-      register: _tpa
+      register: _vuln_direct
       failed_when: false
 
-    - name: Merge TPA hits when present
-      when: _tpa.status | default(0) == 200
+    - name: Query project components matching mapped package
       ansible.builtin.set_fact:
-        tpa_mode: live
-        tpa_raw: "{{ _tpa.json }}"
+        mapped_package: "{{ cve_package_map[cve_id] | default(cve_pypi_map[cve_id].package | default('')) }}"
+        _project_list: "{{ _projects.json | default([]) }}"
 
-    - name: Default to fixture correlation mode
-      when: tpa_mode is not defined
+    - name: Collect components per project (best-effort)
+      ansible.builtin.uri:
+        url: "{{ tpa_url }}/api/v1/component/project/{{ item.uuid }}?limit=200"
+        method: GET
+        validate_certs: false
+        headers:
+          X-Api-Key: "{{ tpa_token }}"
+        status_code: [200]
+      loop: "{{ _project_list }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: _components
+      when: item.uuid is defined
+      failed_when: false
+
+    - name: Build affected asset lists from live SBOM components
       ansible.builtin.set_fact:
-        tpa_mode: fixture
+        affected_hosts: >-
+          {{
+            _components.results
+            | default([])
+            | selectattr('json', 'defined')
+            | selectattr('item.name', 'match', '^aws-')
+            | map(attribute='item.name')
+            | list
+            | unique
+          }}
+        affected_repos: >-
+          {{
+            _components.results
+            | default([])
+            | selectattr('json', 'defined')
+            | selectattr('item.name', 'search', 'lightwell')
+            | map(attribute='item.name')
+            | map('regex_replace', '^(.*)$', gitea_owner | default('lightwell') ~ '/' ~ gitea_repo | default('lightwell'))
+            | list
+            | unique
+          }}
+        affected_images: >-
+          {{
+            _components.results
+            | default([])
+            | selectattr('json', 'defined')
+            | selectattr('item.name', 'search', 'image|container')
+            | map(attribute='item.name')
+            | list
+            | unique
+          }}
 
-    - name: Build affected asset lists
+    - name: Always include trigger target host
       ansible.builtin.set_fact:
-        affected_hosts: "{{ _matches | selectattr('asset_type', 'equalto', 'host') | map(attribute='name') | list }}"
-        affected_images: "{{ _matches | selectattr('asset_type', 'equalto', 'container_image') | map(attribute='name') | list }}"
-        affected_repos: "{{ _matches | selectattr('asset_type', 'equalto', 'repository') | map(attribute='name') | list }}"
-        mapped_package: "{{ cve_package_map[cve_id] | default(cve_pypi_map[cve_id].package | default('openssl')) }}"
+        affected_hosts: "{{ ([target_host] + (affected_hosts | default([]))) | unique }}"
+        affected_repos: "{{ (affected_repos | default([]) + [gitea_owner | default('lightwell') ~ '/' ~ gitea_repo | default('lightwell')]) | unique }}"
 
-    - name: Prefer trigger target_host when not already in affected hosts
-      ansible.builtin.set_fact:
-        affected_hosts: "{{ ([target_host] + affected_hosts) | unique }}"
-
-    - name: Show TPA/SBOM correlation result
+    - name: Show live TPA correlation
       ansible.builtin.debug:
         msg:
-          - "mode={{ tpa_mode }}"
+          - "tpa={{ tpa_url }}"
           - "cve={{ cve_id }} package={{ mapped_package }}"
           - "hosts={{ affected_hosts }}"
-          - "images={{ affected_images }}"
           - "repos={{ affected_repos }}"
+          - "images={{ affected_images }}"
+          - "projects={{ _project_list | map(attribute='name') | list }}"
 
     - name: Publish correlation artifacts for AO
       ansible.builtin.set_stats:
         data:
           cve_id: "{{ cve_id }}"
-          tpa_mode: "{{ tpa_mode }}"
+          tpa_mode: "dependency-track"
           mapped_package: "{{ mapped_package }}"
           affected_hosts: "{{ affected_hosts | join(',') }}"
           affected_images: "{{ affected_images | join(',') }}"

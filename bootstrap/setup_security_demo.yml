@@ -1,24 +1,30 @@
 ---
-# Simple bootstrap for an AAP that already has Ansible Product Demos (APD):
-#   1) Launch existing workflow: Deploy Cloud Stack in AWS (5 VMs)
-#   2) Launch existing JT: Infrastructure | Automation Orchestrator | Install
-#   3) Seed Multipath CVE workflow + AAP job templates
+# Security demo bootstrap for an AAP that already has Ansible Product Demos (APD):
+#   1) Deploy Cloud Stack in AWS (5 VMs)
+#   2) Deploy Shared Services (Gitea + OpenFlake + Mattermost)
+#   3) Install Automation Orchestrator
+#   4) Deploy Dependency-Track on OpenShift (live TPA/SBOM backend)
+#   5) Discover integrations + seed Lightwell repo
+#   6) Seed Multipath CVE AAP JTs + AO workflow
 #
-# Attach to this Job Template:
-#   - Red Hat Ansible Automation Platform credential (CONTROLLER_*)
-#   - OpenShift API Bearer Token (only needed for step 3 AO API seed)
-# Deploy Cloud Stack / AO Install use credentials already on those APD templates.
+# Attach credentials:
+#   - AAP/Controller credential (CONTROLLER_*)
+#   - OpenShift API Bearer Token (AO seed + Dependency-Track + OpenFlake discovery)
+# Cloud Stack / Shared Services / AO Install use credentials already on those APD templates.
 
-- name: Security demo bootstrap (launch APD templates + seed CVE workflow)
+- name: Security demo bootstrap (launch APD templates + provision integrations + seed CVE)
   hosts: localhost
   connection: local
-  gather_facts: false
+  gather_facts: true
   vars_files:
     - vars/defaults.yml
   vars:
     security_demo_stages: "{{ security_demo_stages | default({}) }}"
     _stage_cloud_stack: "{{ security_demo_stages.provision_cloud_stack | default(true) | bool }}"
+    _stage_shared_services: "{{ security_demo_stages.provision_shared_services | default(true) | bool }}"
     _stage_ao: "{{ security_demo_stages.install_ao | default(true) | bool }}"
+    _stage_tpa: "{{ security_demo_stages.provision_tpa | default(true) | bool }}"
+    _stage_discover: "{{ security_demo_stages.discover_integrations | default(true) | bool }}"
     _stage_cve: "{{ security_demo_stages.seed_multipath_cve | default(true) | bool }}"
 
   tasks:
@@ -39,9 +45,21 @@
       ansible.builtin.include_tasks: tasks/provision_cloud_stack.yml
       when: _stage_cloud_stack
 
+    - name: Launch Shared Services (Gitea + OpenFlake)
+      ansible.builtin.include_tasks: tasks/provision_shared_services.yml
+      when: _stage_shared_services
+
     - name: Launch APD Automation Orchestrator Install
       ansible.builtin.include_tasks: tasks/install_ao.yml
       when: _stage_ao
+
+    - name: Deploy Dependency-Track (TPA/SBOM backend) on OpenShift
+      ansible.builtin.include_tasks: tasks/provision_tpa.yml
+      when: _stage_tpa
+
+    - name: Discover Gitea/OpenFlake and seed Lightwell
+      ansible.builtin.include_tasks: tasks/discover_integrations.yml
+      when: _stage_discover
 
     - name: Seed Multipath CVE templates and AO workflow
       ansible.builtin.include_tasks: tasks/seed_multipath_cve.yml
@@ -51,6 +69,11 @@
       ansible.builtin.debug:
         msg:
           - "Bootstrap finished."
-          - "1) Cloud stack VMs via Deploy Cloud Stack in AWS"
-          - "2) AO via Infrastructure | Automation Orchestrator | Install"
-          - "3) Multipath CVE Routing Mitigation and Patching seeded on AO"
+          - "Cloud stack VMs: {{ _stage_cloud_stack }}"
+          - "Shared services (Gitea/OpenFlake): {{ _stage_shared_services }}"
+          - "AO install: {{ _stage_ao }}"
+          - "TPA/Dependency-Track: {{ tpa_url | default('n/a') }}"
+          - "Gitea: {{ gitea_url | default('n/a') }}"
+          - "OpenFlake: {{ openflake_url | default('n/a') }}"
+          - "Lightwell: {{ lightwell_clone_url | default('n/a') }}"
+          - "Multipath CVE seeded: {{ _stage_cve }}"

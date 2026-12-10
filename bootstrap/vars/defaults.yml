@@ -3,7 +3,10 @@
 
 security_demo_stages:
   provision_cloud_stack: true
+  provision_shared_services: true
   install_ao: true
+  provision_tpa: true
+  discover_integrations: true
   seed_multipath_cve: true
 
 aap_validate_certs: false
@@ -11,6 +14,18 @@ aap_validate_certs: false
 ao_operator_channel: stable
 ao_namespace: automation-orchestrator
 ao_install_wait_timeout: 3600
+
+# Shared services / integrations
+shared_services_wait_timeout: 3600
+openflake_namespace: openflake
+tpa_namespace: dependency-track
+tpa_admin_user: admin
+tpa_admin_password: admin
+tpa_admin_new_password: Ansible123!
+gitea_admin_user: apdadmin
+gitea_admin_password: Ansible123!
+gitea_owner: lightwell
+gitea_repo: lightwell
 
 create_vm_aws_region: us-east-2
 create_vm_aws_owner_tag: security-demo

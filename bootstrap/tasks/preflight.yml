@@ -56,6 +56,9 @@
   ansible.builtin.debug:
     msg:
       - "AAP: {{ aap_hostname }}"
-      - "Will launch: Deploy Cloud Stack in AWS = {{ _stage_cloud_stack }}"
-      - "Will launch: Infrastructure | Automation Orchestrator | Install = {{ _stage_ao }}"
-      - "Will seed Multipath CVE workflow = {{ _stage_cve }}"
+      - "Cloud stack VMs = {{ _stage_cloud_stack }}"
+      - "Shared services (Gitea/OpenFlake) = {{ _stage_shared_services }}"
+      - "AO Install = {{ _stage_ao }}"
+      - "TPA/Dependency-Track = {{ _stage_tpa }}"
+      - "Discover integrations / Lightwell = {{ _stage_discover }}"
+      - "Seed Multipath CVE = {{ _stage_cve }}"

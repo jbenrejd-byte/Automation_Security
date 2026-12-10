@@ -1,0 +1,367 @@
+---
+# Deploy Dependency-Track on OpenShift as the real SBOM/CVE correlation backend.
+# Full Red Hat TPA (Trustify) needs OIDC + large RHEL host; DT provides live CycloneDX
+# upload + vulnerability query APIs used by the Multipath CVE playbooks.
+
+- name: Require OpenShift credential for TPA/Dependency-Track
+  ansible.builtin.assert:
+    that:
+      - (K8S_AUTH_HOST | default('') | length) > 0
+      - (K8S_AUTH_API_KEY | default('') | length) > 0
+    fail_msg: >-
+      Attach an OpenShift API Bearer Token credential so bootstrap can deploy
+      Dependency-Track (TPA/SBOM backend) into the cluster.
+
+- name: Ensure Dependency-Track namespace exists
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ tpa_namespace | default('dependency-track') }}"
+        labels:
+          app.kubernetes.io/part-of: automation-security
+          app.kubernetes.io/name: dependency-track
+
+- name: Deploy Dependency-Track API (embedded H2 quickstart-style)
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: dependency-track-api
+        namespace: "{{ tpa_namespace | default('dependency-track') }}"
+        labels:
+          app: dependency-track-api
+      spec:
+        replicas: 1
+        selector:
+          matchLabels:
+            app: dependency-track-api
+        template:
+          metadata:
+            labels:
+              app: dependency-track-api
+          spec:
+            containers:
+              - name: api
+                image: "{{ tpa_api_image | default('dependencytrack/apiserver:latest') }}"
+                ports:
+                  - containerPort: 8080
+                    name: http
+                env:
+                  - name: ALPINE_DATABASE_MODE
+                    value: embedded
+                  - name: ALPINE_METRICS_ENABLED
+                    value: "false"
+                resources:
+                  requests:
+                    cpu: 500m
+                    memory: 2Gi
+                  limits:
+                    cpu: "2"
+                    memory: 4Gi
+                readinessProbe:
+                  httpGet:
+                    path: /api/version
+                    port: 8080
+                  initialDelaySeconds: 60
+                  periodSeconds: 15
+                livenessProbe:
+                  httpGet:
+                    path: /api/version
+                    port: 8080
+                  initialDelaySeconds: 120
+                  periodSeconds: 30
+
+- name: Deploy Dependency-Track frontend
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: dependency-track-frontend
+        namespace: "{{ tpa_namespace | default('dependency-track') }}"
+        labels:
+          app: dependency-track-frontend
+      spec:
+        replicas: 1
+        selector:
+          matchLabels:
+            app: dependency-track-frontend
+        template:
+          metadata:
+            labels:
+              app: dependency-track-frontend
+          spec:
+            containers:
+              - name: frontend
+                image: "{{ tpa_frontend_image | default('dependencytrack/frontend:latest') }}"
+                ports:
+                  - containerPort: 8080
+                    name: http
+                env:
+                  - name: API_BASE_URL
+                    value: ""
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 64Mi
+                  limits:
+                    cpu: 200m
+                    memory: 256Mi
+
+- name: Expose Dependency-Track API Service
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: dependency-track-api
+        namespace: "{{ tpa_namespace | default('dependency-track') }}"
+      spec:
+        selector:
+          app: dependency-track-api
+        ports:
+          - name: http
+            port: 8080
+            targetPort: 8080
+
+- name: Expose Dependency-Track frontend Service
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: dependency-track-frontend
+        namespace: "{{ tpa_namespace | default('dependency-track') }}"
+      spec:
+        selector:
+          app: dependency-track-frontend
+        ports:
+          - name: http
+            port: 8080
+            targetPort: 8080
+
+- name: Create OpenShift Route for Dependency-Track API
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: route.openshift.io/v1
+      kind: Route
+      metadata:
+        name: dependency-track-api
+        namespace: "{{ tpa_namespace | default('dependency-track') }}"
+      spec:
+        to:
+          kind: Service
+          name: dependency-track-api
+        port:
+          targetPort: http
+        tls:
+          termination: edge
+          insecureEdgeTerminationPolicy: Redirect
+
+- name: Create OpenShift Route for Dependency-Track UI
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: route.openshift.io/v1
+      kind: Route
+      metadata:
+        name: dependency-track-ui
+        namespace: "{{ tpa_namespace | default('dependency-track') }}"
+      spec:
+        to:
+          kind: Service
+          name: dependency-track-frontend
+        port:
+          targetPort: http
+        tls:
+          termination: edge
+          insecureEdgeTerminationPolicy: Redirect
+
+- name: Wait for Dependency-Track API route
+  kubernetes.core.k8s_info:
+    api_version: route.openshift.io/v1
+    kind: Route
+    name: dependency-track-api
+    namespace: "{{ tpa_namespace | default('dependency-track') }}"
+  register: _dt_api_route
+  until: (_dt_api_route.resources | default([]) | length) > 0
+  retries: 30
+  delay: 5
+
+- name: Set TPA/Dependency-Track API URL fact
+  ansible.builtin.set_fact:
+    tpa_url: "https://{{ _dt_api_route.resources[0].spec.host }}"
+    tpa_ui_url: ""
+
+- name: Wait for Dependency-Track UI route
+  kubernetes.core.k8s_info:
+    api_version: route.openshift.io/v1
+    kind: Route
+    name: dependency-track-ui
+    namespace: "{{ tpa_namespace | default('dependency-track') }}"
+  register: _dt_ui_route
+  until: (_dt_ui_route.resources | default([]) | length) > 0
+  retries: 30
+  delay: 5
+
+- name: Set TPA UI URL
+  ansible.builtin.set_fact:
+    tpa_ui_url: "https://{{ _dt_ui_route.resources[0].spec.host }}"
+
+- name: Wait until Dependency-Track API answers
+  ansible.builtin.uri:
+    url: "{{ tpa_url }}/api/version"
+    method: GET
+    validate_certs: false
+    status_code: [200]
+  register: _dt_version
+  until: _dt_version.status | default(0) == 200
+  retries: 60
+  delay: 10
+
+- name: Login to Dependency-Track with default admin
+  ansible.builtin.uri:
+    url: "{{ tpa_url }}/api/v1/user/login"
+    method: POST
+    validate_certs: false
+    body_format: form-urlencoded
+    body:
+      username: "{{ tpa_admin_user | default('admin') }}"
+      password: "{{ tpa_admin_password | default('admin') }}"
+    status_code: [200, 401]
+    return_content: true
+  register: _dt_login
+  retries: 20
+  delay: 10
+  until: _dt_login.status | default(0) in [200, 401]
+
+- name: Force password change when first-login challenge is returned
+  when: _dt_login.status == 401 or ('change' in (_dt_login.content | default('') | lower))
+  ansible.builtin.uri:
+    url: "{{ tpa_url }}/api/v1/user/forceChangePassword"
+    method: POST
+    validate_certs: false
+    body_format: form-urlencoded
+    body:
+      username: "{{ tpa_admin_user | default('admin') }}"
+      password: "{{ tpa_admin_password | default('admin') }}"
+      newPassword: "{{ tpa_admin_new_password | default('Ansible123!') }}"
+      confirmPassword: "{{ tpa_admin_new_password | default('Ansible123!') }}"
+    status_code: [200, 204]
+  register: _dt_pwchange
+  failed_when: false
+
+- name: Login with rotated admin password when needed
+  when: _dt_login.status != 200
+  ansible.builtin.uri:
+    url: "{{ tpa_url }}/api/v1/user/login"
+    method: POST
+    validate_certs: false
+    body_format: form-urlencoded
+    body:
+      username: "{{ tpa_admin_user | default('admin') }}"
+      password: "{{ tpa_admin_new_password | default('Ansible123!') }}"
+    status_code: [200]
+    return_content: true
+  register: _dt_login2
+
+- name: Resolve Dependency-Track bearer token (API returns JWT string)
+  ansible.builtin.set_fact:
+    _dt_bearer: >-
+      {{
+        (
+          _dt_login2.content
+          if (_dt_login2.content is defined and (_dt_login2.content | length) > 0)
+          else (
+            _dt_login.content
+            if (_dt_login.content is defined and (_dt_login.content | length) > 0)
+            else (_dt_login.json | default(''))
+          )
+        )
+        | regex_replace('^\"|\"$', '')
+      }}
+
+- name: Create Dependency-Track team for Multipath CVE automation
+  ansible.builtin.uri:
+    url: "{{ tpa_url }}/api/v1/team"
+    method: PUT
+    validate_certs: false
+    headers:
+      Authorization: "Bearer {{ _dt_bearer }}"
+      Content-Type: application/json
+    body_format: json
+    body:
+      name: Multipath CVE Automation
+    status_code: [200, 201, 409]
+  register: _dt_team
+  failed_when: false
+
+- name: List Dependency-Track teams
+  ansible.builtin.uri:
+    url: "{{ tpa_url }}/api/v1/team"
+    method: GET
+    validate_certs: false
+    headers:
+      Authorization: "Bearer {{ _dt_bearer }}"
+    return_content: true
+  register: _dt_teams
+
+- name: Select Multipath CVE team
+  ansible.builtin.set_fact:
+    _dt_team_obj: >-
+      {{
+        (
+          _dt_teams.json
+          | default([])
+          | selectattr('name', 'equalto', 'Multipath CVE Automation')
+          | list
+          | first
+          | default({})
+        )
+      }}
+
+- name: Create API key for Multipath CVE team
+  when: _dt_team_obj.uuid is defined
+  ansible.builtin.uri:
+    url: "{{ tpa_url }}/api/v1/team/{{ _dt_team_obj.uuid }}/key"
+    method: PUT
+    validate_certs: false
+    headers:
+      Authorization: "Bearer {{ _dt_bearer }}"
+    status_code: [200, 201]
+  register: _dt_key
+
+- name: Set tpa_token fact from API key
+  when: _dt_key.json.key is defined
+  ansible.builtin.set_fact:
+    tpa_token: "{{ _dt_key.json.key }}"
+
+- name: Reuse existing team API key when create returned existing keys
+  when: tpa_token is not defined and (_dt_team_obj.apiKeys | default([]) | length) > 0
+  ansible.builtin.set_fact:
+    tpa_token: "{{ _dt_team_obj.apiKeys[0].key }}"
+
+- name: Require TPA API token
+  ansible.builtin.assert:
+    that:
+      - (tpa_url | default('') | length) > 0
+      - (tpa_token | default('') | length) > 0
+    fail_msg: >-
+      Dependency-Track deployed but API key could not be obtained.
+      Check {{ tpa_ui_url }} login (admin) and team API keys.
+
+- name: Report TPA/Dependency-Track ready
+  ansible.builtin.debug:
+    msg:
+      - "TPA/SBOM backend (Dependency-Track) API: {{ tpa_url }}"
+      - "UI: {{ tpa_ui_url }}"
+      - "API key captured for Multipath CVE playbooks"

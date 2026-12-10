@@ -4,11 +4,12 @@ Bootstrap for **Automated Vulnerability Management** on an AAP that already has 
 
 ## What `bootstrap/setup_security_demo.yml` does
 
-1. **Launch** existing APD workflow `Deploy Cloud Stack in AWS` → 5 VMs  
-2. **Launch** existing APD JT `Infrastructure | Automation Orchestrator | Install` → AO on OpenShift  
-3. **Seed** Multipath CVE Routing Mitigation and Patching (AAP JTs + AO workflow)
-
-No cloning of product-demos. No re-applying APD CaC. It only launches what APD already created.
+1. **Launch** APD `Deploy Cloud Stack in AWS` → 5 VMs  
+2. **Launch** APD `Deploy Shared Services` → Gitea + OpenFlake (+ Mattermost)  
+3. **Launch** APD `Infrastructure | Automation Orchestrator | Install` → AO on OpenShift  
+4. **Deploy** Dependency-Track on OpenShift → live TPA/SBOM backend  
+5. **Discover** Gitea/OpenFlake URLs, create Lightwell repo, capture API tokens  
+6. **Seed** Multipath CVE Routing (AAP JTs with live extra_vars + AO workflow)
 
 ## AAP Job Template setup
 
@@ -17,7 +18,7 @@ No cloning of product-demos. No re-applying APD CaC. It only launches what APD a
 | Project SCM | `https://github.com/jbenrejd-byte/Automation_Security.git` |
 | Playbook | `bootstrap/setup_security_demo.yml` |
 | Inventory | localhost |
-| Credentials | AAP/Controller credential; OpenShift API token (for CVE seed step) |
+| Credentials | AAP/Controller; OpenShift API token (AO + Dependency-Track + OpenFlake) |
 
 Optional extra vars:
 
@@ -33,24 +34,33 @@ Skip stages if needed:
 ```yaml
 security_demo_stages:
   provision_cloud_stack: true
+  provision_shared_services: true
   install_ao: true
+  provision_tpa: true
+  discover_integrations: true
   seed_multipath_cve: true
 ```
 
 ## After bootstrap
 
-Open Automation Orchestrator → **Multipath CVE Routing Mitigation and Patching** (Publish if Draft).
+Open AO → **Multipath CVE Routing Mitigation and Patching** (Publish if Draft).
 
-- Stages match Learning Day: TPA SBOM lookup → AI triage → patch / CME / Lightwell GitOps / log
-- Optional: `force_route=patch|mitigate|gitops|log` (or leave empty for AI)
-- Approve human gates: CME controls + production patch
+- `force_route=patch|mitigate|gitops|log` to force a path  
+- Approve CME / production patch gates  
+- Default Gitea login: `apdadmin` / `Ansible123!`  
+- Dependency-Track UI URL is printed by the bootstrap job
 
-Re-seed only (after AO is up):
+Re-seed only (integrations already up):
 
 ```yaml
 security_demo_stages:
   provision_cloud_stack: false
+  provision_shared_services: false
   install_ao: false
+  provision_tpa: false
+  discover_integrations: true
   seed_multipath_cve: true
 aap_validate_certs: false
 ```
+
+> Note: Full Red Hat TPA (Trustify) needs OIDC + a large dedicated RHEL host. This lab deploys **Dependency-Track** as the real SBOM/CVE correlation API the workflow calls. Swap `tpa_url`/`tpa_token` later if you stand up RHTPA.
