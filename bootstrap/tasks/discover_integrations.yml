@@ -171,6 +171,167 @@
       changed_when: true
       failed_when: false
 
+# --- Dependency-Track / TPA (recover URL+token even if provision_tpa ran earlier) ---
+- name: Discover Dependency-Track API route when tpa_url is empty
+  when:
+    - (tpa_url | default('') | length) == 0
+    - (K8S_AUTH_HOST | default('') | length) > 0
+  kubernetes.core.k8s_info:
+    api_version: route.openshift.io/v1
+    kind: Route
+    name: dependency-track-api
+    namespace: "{{ tpa_namespace | default('dependency-track') }}"
+  register: _dt_discover_route
+  failed_when: false
+
+- name: Set tpa_url from Dependency-Track route
+  when:
+    - (tpa_url | default('') | length) == 0
+    - (_dt_discover_route.resources | default([]) | length) > 0
+  ansible.builtin.set_fact:
+    tpa_url: "https://{{ _dt_discover_route.resources[0].spec.host }}"
+
+- name: Obtain Dependency-Track API token when missing
+  when:
+    - (tpa_url | default('') | length) > 0
+    - (tpa_token | default('') | length) == 0
+  block:
+    - name: Wait for Dependency-Track API
+      ansible.builtin.uri:
+        url: "{{ tpa_url }}/api/version"
+        method: GET
+        validate_certs: false
+        status_code: [200]
+      register: _dt_ver
+      until: _dt_ver.status | default(0) == 200
+      retries: 30
+      delay: 10
+
+    - name: Login to Dependency-Track (default admin)
+      ansible.builtin.uri:
+        url: "{{ tpa_url }}/api/v1/user/login"
+        method: POST
+        validate_certs: false
+        body_format: form-urlencoded
+        body:
+          username: "{{ tpa_admin_user | default('admin') }}"
+          password: "{{ tpa_admin_password | default('admin') }}"
+        status_code: [200, 401]
+        return_content: true
+      register: _dt_login_d
+      failed_when: false
+
+    - name: Force password change when required
+      when: (_dt_login_d.status | default(0)) == 401
+      ansible.builtin.uri:
+        url: "{{ tpa_url }}/api/v1/user/forceChangePassword"
+        method: POST
+        validate_certs: false
+        body_format: form-urlencoded
+        body:
+          username: "{{ tpa_admin_user | default('admin') }}"
+          password: "{{ tpa_admin_password | default('admin') }}"
+          newPassword: "{{ tpa_admin_new_password | default('Ansible123!') }}"
+          confirmPassword: "{{ tpa_admin_new_password | default('Ansible123!') }}"
+        status_code: [200, 204]
+      failed_when: false
+
+    - name: Login with rotated password
+      when: (_dt_login_d.status | default(0)) != 200
+      ansible.builtin.uri:
+        url: "{{ tpa_url }}/api/v1/user/login"
+        method: POST
+        validate_certs: false
+        body_format: form-urlencoded
+        body:
+          username: "{{ tpa_admin_user | default('admin') }}"
+          password: "{{ tpa_admin_new_password | default('Ansible123!') }}"
+        status_code: [200]
+        return_content: true
+      register: _dt_login_d2
+
+    - name: Resolve DT bearer
+      ansible.builtin.set_fact:
+        _dt_bearer_d: >-
+          {{
+            (
+              _dt_login_d2.content
+              if (_dt_login_d2.content is defined and (_dt_login_d2.content | default('') | length) > 0)
+              else (_dt_login_d.content | default(''))
+            )
+            | regex_replace('^\"|\"$', '')
+          }}
+
+    - name: Ensure Multipath CVE Automation team exists
+      ansible.builtin.uri:
+        url: "{{ tpa_url }}/api/v1/team"
+        method: PUT
+        validate_certs: false
+        headers:
+          Authorization: "Bearer {{ _dt_bearer_d }}"
+          Content-Type: application/json
+        body_format: json
+        body:
+          name: Multipath CVE Automation
+        status_code: [200, 201, 409]
+      failed_when: false
+
+    - name: List DT teams
+      ansible.builtin.uri:
+        url: "{{ tpa_url }}/api/v1/team"
+        method: GET
+        validate_certs: false
+        headers:
+          Authorization: "Bearer {{ _dt_bearer_d }}"
+        return_content: true
+      register: _dt_teams_d
+
+    - name: Select Multipath CVE team
+      ansible.builtin.set_fact:
+        _dt_team_d: >-
+          {{
+            (
+              _dt_teams_d.json
+              | default([])
+              | selectattr('name', 'equalto', 'Multipath CVE Automation')
+              | list
+              | first
+              | default({})
+            )
+          }}
+
+    - name: Create DT API key
+      when: _dt_team_d.uuid is defined
+      ansible.builtin.uri:
+        url: "{{ tpa_url }}/api/v1/team/{{ _dt_team_d.uuid }}/key"
+        method: PUT
+        validate_certs: false
+        headers:
+          Authorization: "Bearer {{ _dt_bearer_d }}"
+        status_code: [200, 201]
+      register: _dt_key_d
+      failed_when: false
+
+    - name: Set tpa_token from new key
+      when: _dt_key_d.json.key is defined
+      ansible.builtin.set_fact:
+        tpa_token: "{{ _dt_key_d.json.key }}"
+
+    - name: Reuse existing team API key
+      when:
+        - (tpa_token | default('') | length) == 0
+        - (_dt_team_d.apiKeys | default([]) | length) > 0
+      ansible.builtin.set_fact:
+        tpa_token: "{{ _dt_team_d.apiKeys[0].key }}"
+
+- name: Warn when TPA/Dependency-Track is still missing
+  when: (tpa_url | default('') | length) == 0 or (tpa_token | default('') | length) == 0
+  ansible.builtin.debug:
+    msg: >-
+      tpa_url/tpa_token still empty. Re-run with provision_tpa=true
+      (OpenShift credential required), then seed_multipath_cve again.
+      CVE Correlation will fail until these are set on the JT extra_vars.
+
 - name: Discover OpenFlake route on OpenShift
   when: (K8S_AUTH_HOST | default('') | length) > 0
   kubernetes.core.k8s_info:
@@ -294,5 +455,6 @@
       - "gitea_url={{ gitea_url | default('(not set)') }}"
       - "lightwell_clone_url={{ lightwell_clone_url | default('(not set)') }}"
       - "tpa_url={{ tpa_url | default('(not set)') }}"
+      - "tpa_token_set={{ (tpa_token | default('') | length) > 0 }}"
       - "openflake_url={{ openflake_url | default('(not set)') }}"
       - "itsm_webhook_url={{ itsm_webhook_url | default('(not set)') }}"
