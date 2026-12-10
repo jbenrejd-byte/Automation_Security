@@ -92,12 +92,7 @@
       ansible.builtin.debug:
         var: validation_detail
 
-    - name: Fail when staging validation does not pass
-      when: not (container_test_passed | bool)
-      ansible.builtin.fail:
-        msg: "Staging container/host validation failed for {{ cve_id }} / {{ _pkg }}: {{ validation_detail }}"
-
-    - name: Publish container test artifact
+    - name: Publish container test artifact for AO routing
       ansible.builtin.set_stats:
         data:
           container_test_passed: "{{ 'true' if (container_test_passed | bool) else 'false' }}"
@@ -106,3 +101,9 @@
           validated_image: "{{ validation_image if (_podman.rc | default(1)) == 0 else 'host-dnf-check' }}"
           validation_detail_json: "{{ validation_detail | to_json }}"
           failure_log: "{{ validation_detail.failure_log | default('') }}"
+
+    - name: Note staging validation outcome (AO condition uses the artifact; do not fail the JT)
+      ansible.builtin.debug:
+        msg: >-
+          Staging validation {{ 'PASSED' if (container_test_passed | bool) else 'FAILED' }}
+          for {{ cve_id }} / {{ _pkg }}.
