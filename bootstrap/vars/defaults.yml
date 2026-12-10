@@ -2,7 +2,9 @@
 # Defaults for launching existing APD templates + seeding Multipath CVE.
 
 security_demo_stages:
-  provision_cloud_stack: true
+  # Cloud stack 5 VMs — leave false when Deploy Cloud Stack already ran
+  provision_cloud_stack: false
+  # Gitea/OpenFlake — set false if Shared Services already succeeded
   provision_shared_services: true
   install_ao: true
   provision_tpa: true

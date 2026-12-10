@@ -4,7 +4,7 @@ Bootstrap for **Automated Vulnerability Management** on an AAP that already has 
 
 ## What `bootstrap/setup_security_demo.yml` does
 
-1. **Launch** APD `Deploy Cloud Stack in AWS` → 5 VMs  
+1. **Optional** APD `Deploy Cloud Stack in AWS` → 5 VMs (**off by default** if already provisioned)  
 2. **Launch** APD `Deploy Shared Services` → Gitea + OpenFlake (+ Mattermost)  
 3. **Launch** APD `Infrastructure | Automation Orchestrator | Install` → AO on OpenShift  
 4. **Deploy** Dependency-Track on OpenShift → live TPA/SBOM backend  

@@ -15,7 +15,7 @@ create_vm_aws_owner_tag: jarod
 cloud_stack_email: jbenrejd@redhat.com
 
 security_demo_stages:
-  provision_cloud_stack: true
+  provision_cloud_stack: false
   provision_shared_services: true
   install_ao: true
   provision_tpa: true
