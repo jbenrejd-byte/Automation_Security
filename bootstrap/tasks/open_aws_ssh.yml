@@ -72,17 +72,17 @@
         from_port: 22
         to_port: 22
         cidr_ip: "{{ aws_ssh_cidr | default('0.0.0.0/0') }}"
-        rule_desc: "Automation_Security bootstrap — SSH for Gitea/Mattermost"
+        rule_desc: "Automation_Security bootstrap: SSH for Gitea/Mattermost"
       - proto: tcp
         from_port: 3000
         to_port: 3000
         cidr_ip: "{{ aws_ssh_cidr | default('0.0.0.0/0') }}"
-        rule_desc: "Automation_Security bootstrap — Gitea UI/API"
+        rule_desc: "Automation_Security bootstrap: Gitea UI/API"
       - proto: tcp
         from_port: 8065
         to_port: 8065
         cidr_ip: "{{ aws_ssh_cidr | default('0.0.0.0/0') }}"
-        rule_desc: "Automation_Security bootstrap — Mattermost UI"
+        rule_desc: "Automation_Security bootstrap: Mattermost UI"
   register: _sg_rules
 
 - name: Show opened security group rules
