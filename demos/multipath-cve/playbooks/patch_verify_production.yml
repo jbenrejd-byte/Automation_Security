@@ -19,7 +19,7 @@
     - name: Record pre-patch version
       ansible.builtin.set_fact:
         _before: "{{ ansible_facts.packages[_pkg][0].version ~ '-' ~ ansible_facts.packages[_pkg][0].release
-          if _pkg in ansible_facts.packages else 'not-installed' }}"
+          if _pkg in (ansible_facts.packages | default({})) else 'not-installed' }}"
 
     - name: Apply latest package from subscribed repos (production rolling)
       ansible.builtin.dnf:
@@ -35,7 +35,7 @@
     - name: Record post-patch version
       ansible.builtin.set_fact:
         _after: "{{ ansible_facts.packages[_pkg][0].version ~ '-' ~ ansible_facts.packages[_pkg][0].release
-          if _pkg in ansible_facts.packages else 'not-installed' }}"
+          if _pkg in (ansible_facts.packages | default({})) else 'not-installed' }}"
 
     - name: Query updateinfo for CVE after patch
       ansible.builtin.command:
@@ -67,7 +67,7 @@
     - name: Post-check — package must be installed
       ansible.builtin.assert:
         that:
-          - _pkg in ansible_facts.packages
+          - _pkg in (ansible_facts.packages | default({}))
         fail_msg: "Package {{ _pkg }} not installed after patch for {{ cve_id }}"
 
     - name: Health check — sshd still active

@@ -119,19 +119,20 @@
             "vulnerabilities": []
           }
 
-    - name: Upload production SBOM to TPA when configured
+    - name: Upload production SBOM to Dependency-Track when configured
       when: (tpa_url | default('') | length) > 0 and (tpa_token | default('') | length) > 0
-      ansible.builtin.uri:
-        url: "{{ tpa_url }}/api/v2/sbom"
-        method: POST
-        headers:
-          Authorization: "Bearer {{ tpa_token }}"
-          Content-Type: application/json
-        body: "{{ lookup('file', sbom_artifact_dir ~ '/' ~ _slug ~ '/production-sbom.cdx.json') }}"
-        body_format: json
-        status_code: [200, 201, 202]
-        validate_certs: false
+      ansible.builtin.shell: |
+        set -euo pipefail
+        curl -sSf -X POST "{{ tpa_url }}/api/v1/bom" \
+          -H "X-Api-Key: {{ tpa_token }}" \
+          -F "projectName={{ target_host }}" \
+          -F "projectVersion=patched-{{ _slug }}" \
+          -F "autoCreate=true" \
+          -F "bom=@{{ sbom_artifact_dir }}/{{ _slug }}/production-sbom.cdx.json"
+      args:
+        executable: /bin/bash
       register: _tpa_upload
+      no_log: true
       failed_when: false
 
     - name: Close ITSM ticket via webhook when configured
@@ -157,7 +158,7 @@
           ticket_id: "{{ ticket_id }}"
           ai_reasoning: "{{ ai_reasoning }}"
           closed_at: "{{ ansible_date_time.iso8601 }}"
-          sbom_uploaded: "{{ _tpa_upload.status | default('local_only') }}"
+          sbom_uploaded: "{{ 'uploaded' if (_tpa_upload.rc | default(1)) == 0 else 'local_only' }}"
           production_sbom: "{{ sbom_artifact_dir }}/{{ _slug }}/production-sbom.cdx.json"
           notes:
             - Temporary CME controls removed when present on target

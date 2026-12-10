@@ -8,7 +8,7 @@
     - ../vars/cve_remediation.yml
   vars:
     cve_id: "{{ cve_id | default('CVE-0000-0000') }}"
-    _pkg: "{{ mapped_package | default(cve_package_map[cve_id] | default('openssl')) }}"
+    _pkg: "{{ (mapped_package | default('') | length > 0) | ternary(mapped_package, cve_package_map[cve_id] | default('openssl')) }}"
 
   tasks:
     - name: Collect package facts
@@ -17,9 +17,9 @@
 
     - name: Record installed package version
       ansible.builtin.set_fact:
-        _pkg_installed: "{{ _pkg in ansible_facts.packages }}"
+        _pkg_installed: "{{ _pkg in (ansible_facts.packages | default({})) }}"
         _pkg_version: "{{ ansible_facts.packages[_pkg][0].version ~ '-' ~ ansible_facts.packages[_pkg][0].release
-          if _pkg in ansible_facts.packages else 'not-installed' }}"
+          if _pkg in (ansible_facts.packages | default({})) else 'not-installed' }}"
 
     - name: Query DNF updateinfo for this CVE
       ansible.builtin.command:
@@ -34,29 +34,39 @@
       register: _check_update
       changed_when: false
       failed_when: false
-      # rc 100 = updates available, 0 = none, other = error
 
     - name: Decide live patch availability
       ansible.builtin.set_fact:
-        _updateinfo_hit: "{{ _updateinfo.rc == 0 and (_updateinfo.stdout | default('') | length) > 0 }}"
-        _updates_available: "{{ _check_update.rc == 100 }}"
-        patch_available: "{{ (_updateinfo.rc == 0 and (_updateinfo.stdout | default('') | length) > 0) or (_check_update.rc == 100) }}"
+        _updateinfo_hit: "{{ (_updateinfo.rc | default(1)) == 0 and (_updateinfo.stdout | default('') | trim | length) > 0 }}"
+        _updates_available: "{{ (_check_update.rc | default(0)) == 100 }}"
+        patch_available: >-
+          {{
+            (
+              (_updateinfo.rc | default(1)) == 0
+              and (_updateinfo.stdout | default('') | trim | length) > 0
+            )
+            or ((_check_update.rc | default(0)) == 100)
+          }}
         patch_source: >-
           {{
             'updateinfo'
-            if (_updateinfo.rc == 0 and (_updateinfo.stdout | default('') | length) > 0)
+            if (
+              (_updateinfo.rc | default(1)) == 0
+              and (_updateinfo.stdout | default('') | trim | length) > 0
+            )
             else (
               'check-update'
-              if (_check_update.rc == 100)
+              if ((_check_update.rc | default(0)) == 100)
               else 'none'
             )
           }}
+        updateinfo_excerpt: "{{ (_updateinfo.stdout | default('') | trim).splitlines() | first | default('', true) }}"
 
     - name: Show live patch probe
       ansible.builtin.debug:
         msg:
           - "cve={{ cve_id }} package={{ _pkg }} installed={{ _pkg_version }}"
-          - "updateinfo_hit={{ _updateinfo_hit }} check_update_rc={{ _check_update.rc }}"
+          - "updateinfo_hit={{ _updateinfo_hit }} check_update_rc={{ _check_update.rc | default('n/a') }}"
           - "patch_available={{ patch_available }} source={{ patch_source }}"
 
     - name: Publish patch-availability artifacts for AO
@@ -69,4 +79,4 @@
           patch_source: "{{ patch_source }}"
           updateinfo_hit: "{{ 'true' if (_updateinfo_hit | bool) else 'false' }}"
           updates_available: "{{ 'true' if (_updates_available | bool) else 'false' }}"
-          updateinfo_excerpt: "{{ (_updateinfo.stdout_lines | default([''])) | first }}"
+          updateinfo_excerpt: "{{ updateinfo_excerpt | default('') }}"

@@ -57,24 +57,30 @@
       register: _vuln_direct
       failed_when: false
 
-    - name: Query project components matching mapped package
+    - name: Resolve mapped package and project list
       ansible.builtin.set_fact:
-        mapped_package: "{{ cve_package_map[cve_id] | default(cve_pypi_map[cve_id].package | default('')) }}"
-        _project_list: "{{ _projects.json | default([]) }}"
+        mapped_package: "{{ cve_package_map[cve_id] | default(cve_pypi_map[cve_id].package | default('openssl')) }}"
+        _project_list: "{{ _projects.json if (_projects.json is sequence and _projects.json is not string) else [] }}"
 
     - name: Collect components per project (best-effort)
+      when: (_project_list | length) > 0
       ansible.builtin.uri:
         url: "{{ tpa_url }}/api/v1/component/project/{{ item.uuid }}?limit=200"
         method: GET
         validate_certs: false
         headers: "{{ tpa_auth_headers }}"
-        status_code: [200]
+        status_code: [200, 403, 404]
       loop: "{{ _project_list }}"
       loop_control:
-        label: "{{ item.name }}"
+        label: "{{ item.name | default(item.uuid | default('project')) }}"
       register: _components
-      when: item.uuid is defined
       failed_when: false
+
+    - name: Default empty component results when no projects
+      when: _components is not defined
+      ansible.builtin.set_fact:
+        _components:
+          results: []
 
     - name: Build affected asset lists from live SBOM components
       ansible.builtin.set_fact:
@@ -83,6 +89,7 @@
             _components.results
             | default([])
             | selectattr('json', 'defined')
+            | selectattr('item.name', 'defined')
             | selectattr('item.name', 'match', '^aws-')
             | map(attribute='item.name')
             | list
@@ -93,9 +100,9 @@
             _components.results
             | default([])
             | selectattr('json', 'defined')
-            | selectattr('item.name', 'search', 'lightwell')
+            | selectattr('item.name', 'defined')
+            | selectattr('item.name', 'search', 'lightwell|inventory')
             | map(attribute='item.name')
-            | map('regex_replace', '^(.*)$', gitea_owner | default('lightwell') ~ '/' ~ gitea_repo | default('lightwell'))
             | list
             | unique
           }}
@@ -104,16 +111,17 @@
             _components.results
             | default([])
             | selectattr('json', 'defined')
+            | selectattr('item.name', 'defined')
             | selectattr('item.name', 'search', 'image|container')
             | map(attribute='item.name')
             | list
             | unique
           }}
 
-    - name: Always include trigger target host
+    - name: Always include trigger target host and configured GitOps repo
       ansible.builtin.set_fact:
         affected_hosts: "{{ ([target_host] + (affected_hosts | default([]))) | unique }}"
-        affected_repos: "{{ (affected_repos | default([]) + [gitea_owner | default('lightwell') ~ '/' ~ gitea_repo | default('lightwell')]) | unique }}"
+        affected_repos: "{{ ((affected_repos | default([])) + [ (gitea_owner | default('lightwell')) ~ '/' ~ (gitea_repo | default('lightwell')) ]) | unique }}"
 
     - name: Show live TPA correlation
       ansible.builtin.debug:
@@ -130,7 +138,7 @@
         data:
           cve_id: "{{ cve_id }}"
           tpa_mode: "dependency-track"
-          mapped_package: "{{ mapped_package }}"
+          mapped_package: "{{ mapped_package | default('openssl') }}"
           affected_hosts: "{{ affected_hosts | join(',') }}"
           affected_images: "{{ affected_images | join(',') }}"
           affected_repos: "{{ affected_repos | join(',') }}"

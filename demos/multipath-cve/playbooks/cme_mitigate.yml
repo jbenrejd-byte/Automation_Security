@@ -11,9 +11,13 @@
     mitigation_block_port: "{{ mitigation_block_port | default(2323) }}"
     mitigation_marker: "{{ mitigation_profile.evidence_dir }}/mitigations/{{ cve_id }}.applied"
     _rich_rule: 'rule family="ipv4" port port="{{ mitigation_block_port }}" protocol="tcp" reject'
-    cvss_before: "{{ mitigation_profile.cvss_before }}"
+    cvss_before: "{{ cvss_before | default(mitigation_profile.cvss_before, true) }}"
 
   tasks:
+    - name: Normalize CVSS before value
+      ansible.builtin.set_fact:
+        cvss_before: "{{ (cvss_before | string | length > 0) | ternary(cvss_before, mitigation_profile.cvss_before) }}"
+
     - name: Capture pre-mitigation exposure baseline
       ansible.builtin.set_fact:
         exposure_before:

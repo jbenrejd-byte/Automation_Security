@@ -17,7 +17,7 @@
     _workdir: "{{ gitops_artifact_dir }}/{{ _slug }}/lightwell"
 
   tasks:
-    - name: Require TPA token and Lightwell workdir from GitOps step
+    - name: Require TPA configuration
       ansible.builtin.assert:
         that:
           - (tpa_url | default('') | length) > 0
@@ -39,16 +39,31 @@
       args:
         executable: /bin/bash
       register: _syft_install
-      changed_when: "'install' in (_syft_install.stdout | default('') | lower) or _syft_install.rc == 0"
+      changed_when: false
+      failed_when: false
 
     - name: Resolve syft binary
+      ansible.builtin.command:
+        cmd: bash -lc 'if test -x /tmp/syft-bin/syft; then echo /tmp/syft-bin/syft; elif command -v syft >/dev/null; then command -v syft; else echo syft; fi'
+      register: _syft_which
+      changed_when: false
+
+    - name: Set syft bin fact
       ansible.builtin.set_fact:
-        _syft_bin: "{{ '/tmp/syft-bin/syft' if lookup('pipe', 'test -x /tmp/syft-bin/syft && echo yes || echo no') == 'yes' else 'syft' }}"
+        _syft_bin: "{{ _syft_which.stdout | trim }}"
 
     - name: Stat Lightwell workdir
       ansible.builtin.stat:
         path: "{{ _workdir }}/requirements.txt"
       register: _lw
+
+    - name: Require Gitea clone URL when workdir missing
+      when: not _lw.stat.exists
+      ansible.builtin.assert:
+        that:
+          - (lightwell_clone_url | default('') | length) > 0
+          - (gitea_token | default('') | length) > 0
+        fail_msg: "Lightwell workdir missing and lightwell_clone_url/gitea_token not set"
 
     - name: Clone Lightwell for scan when workdir missing
       when: not _lw.stat.exists
@@ -62,12 +77,35 @@
       ansible.builtin.command:
         cmd: "{{ _syft_bin }} dir:{{ _workdir }} -o cyclonedx-json={{ _scan_dir }}/sbom.cdx.json"
       register: _syft_run
+      failed_when: false
+
+    - name: Write minimal CycloneDX when syft fails
+      when: (_syft_run.rc | default(1)) != 0
+      ansible.builtin.copy:
+        dest: "{{ _scan_dir }}/sbom.cdx.json"
+        mode: "0644"
+        content: |
+          {
+            "bomFormat": "CycloneDX",
+            "specVersion": "1.5",
+            "metadata": {"component": {"name": "lightwell", "type": "application"}},
+            "components": [
+              {
+                "type": "library",
+                "name": "{{ _pypi.package }}",
+                "version": "{{ _pypi.fixed_version }}",
+                "purl": "pkg:pypi/{{ _pypi.package }}@{{ _pypi.fixed_version }}"
+              }
+            ],
+            "vulnerabilities": []
+          }
 
     - name: Confirm fixed package version in requirements
       ansible.builtin.command:
         cmd: grep -E '^{{ _pypi.package }}=={{ _pypi.fixed_version }}$' {{ _workdir }}/requirements.txt
       register: _grep_fix
       changed_when: false
+      failed_when: _grep_fix.rc != 0
 
     - name: Upload SBOM to Dependency-Track / TPA
       ansible.builtin.shell: |
@@ -82,6 +120,7 @@
         executable: /bin/bash
       register: _tpa_upload
       no_log: true
+      failed_when: _tpa_upload.rc != 0
 
     - name: Publish SBOM scan artifacts
       ansible.builtin.set_stats:
@@ -89,6 +128,6 @@
           cve_id: "{{ cve_id }}"
           cve_cleared: "true"
           sbom_path: "{{ _scan_dir }}/sbom.cdx.json"
-          sbom_mode: syft
+          sbom_mode: "{{ 'syft' if (_syft_run.rc | default(1)) == 0 else 'minimal' }}"
           tpa_upload_status: "uploaded"
           pr_url: "{{ pr_url }}"

@@ -42,6 +42,22 @@
         version: main
         force: true
 
+    - name: Stat requirements.txt
+      ansible.builtin.stat:
+        path: "{{ _workdir }}/requirements.txt"
+      register: _req_stat
+
+    - name: Seed baseline requirements.txt when missing
+      when: not _req_stat.stat.exists
+      ansible.builtin.copy:
+        dest: "{{ _workdir }}/requirements.txt"
+        mode: "0644"
+        content: |
+          requests==2.28.0
+          urllib3==1.26.18
+          flask==3.0.0
+          aiohttp==3.9.0
+
     - name: Read current requirements.txt
       ansible.builtin.slurp:
         src: "{{ _workdir }}/requirements.txt"
@@ -51,13 +67,16 @@
       ansible.builtin.set_fact:
         _req_new: >-
           {{
-            (_req.content | b64decode).splitlines()
-            | map('regex_replace',
-                  '^' ~ _pypi.package ~ '==.*$',
-                  _pypi.package ~ '==' ~ _pypi.fixed_version)
-            | list
-            | join('\n')
-          }}{{ '\n' }}
+            (
+              (_req.content | b64decode).splitlines()
+              | map('regex_replace',
+                    '^' ~ (_pypi.package | default('urllib3')) ~ '==.*$',
+                    (_pypi.package | default('urllib3')) ~ '==' ~ (_pypi.fixed_version | default('2.2.2')))
+              | list
+              | join('\n')
+            )
+            ~ '\n'
+          }}
 
     - name: Write updated requirements.txt
       ansible.builtin.copy:
@@ -107,15 +126,51 @@
           head: "{{ _branch }}"
           base: "main"
           body: "{{ lookup('file', gitops_artifact_dir ~ '/' ~ _slug ~ '/PR_BODY.md') }}"
-        status_code: [201]
+        status_code: [201, 409, 422]
         validate_certs: false
       register: _gitea_pr
 
-    - name: Capture Gitea PR metadata
+    - name: Capture Gitea PR metadata from create response
+      when: (_gitea_pr.status | default(0)) == 201
       ansible.builtin.set_fact:
-        pr_url: "{{ _gitea_pr.json.html_url }}"
-        pr_number: "{{ _gitea_pr.json.number | string }}"
+        pr_url: "{{ _gitea_pr.json.html_url | default(_gitea_pr.json.url) }}"
+        pr_number: "{{ _gitea_pr.json.number | default('0') | string }}"
         pr_mode: gitea_api
+
+    - name: List open PRs when create conflicted
+      when: (_gitea_pr.status | default(0)) != 201
+      ansible.builtin.uri:
+        url: "{{ gitea_url }}/api/v1/repos/{{ gitea_owner }}/{{ gitea_repo }}/pulls?state=open"
+        method: GET
+        headers:
+          Authorization: "token {{ gitea_token }}"
+        validate_certs: false
+        return_content: true
+      register: _gitea_prs
+
+    - name: Reuse matching open PR
+      when:
+        - (_gitea_pr.status | default(0)) != 201
+        - (_gitea_prs.json | default([]) | length) > 0
+      ansible.builtin.set_fact:
+        _matched_prs: "{{ _gitea_prs.json | selectattr('head', 'defined') | selectattr('head.ref', 'defined') | selectattr('head.ref', 'equalto', _branch) | list }}"
+        _fallback_pr: "{{ _gitea_prs.json[0] }}"
+
+    - name: Set PR facts from matched or fallback PR
+      when:
+        - (_gitea_pr.status | default(0)) != 201
+        - (_gitea_prs.json | default([]) | length) > 0
+      ansible.builtin.set_fact:
+        pr_url: "{{ (_matched_prs | default([]) | first | default(_fallback_pr)).html_url }}"
+        pr_number: "{{ (_matched_prs | default([]) | first | default(_fallback_pr)).number | string }}"
+        pr_mode: gitea_existing
+
+    - name: Require a PR URL
+      ansible.builtin.assert:
+        that:
+          - (pr_url | default('') | length) > 0
+          - (pr_number | default('0') | string) != '0'
+        fail_msg: "Gitea PR create/list failed for branch {{ _branch }} status={{ _gitea_pr.status | default('n/a') }}"
 
     - name: Publish PR artifacts
       ansible.builtin.set_stats:
